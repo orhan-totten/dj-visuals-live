@@ -99,6 +99,7 @@ final class ShowSession: @preconcurrency ControlRouter {
     @ObservationIgnored private var lastWrite = SignalTime.now
     @ObservationIgnored private var lastMetadata = SignalTime(nanoseconds: 0)
     @ObservationIgnored private var listingAudio = false
+    @ObservationIgnored private var requestingMicrophone = false
     @ObservationIgnored private var autoPilot = AutoPilot()
     @ObservationIgnored private var lastDrop: SignalSample<SignalEvent>?
     @ObservationIgnored private var appWatchers: [any NSObjectProtocol] = []
@@ -501,6 +502,25 @@ final class ShowSession: @preconcurrency ControlRouter {
     func configureAudio() {
         if let selected = availableAudio.first(where: { $0.id == settings.audioSource }),
            selected.id != currentAudio {
+            // Microphones and interfaces need the user's permission; without it Core Audio delivers silence.
+            if selected.kind == .device {
+                switch AVCaptureDevice.authorizationStatus(for: .audio) {
+                case .notDetermined:
+                    guard !requestingMicrophone else { return }
+                    requestingMicrophone = true
+                    Task {
+                        let granted = await CoreAudioCapture.requestInputPermission()
+                        requestingMicrophone = false
+                        if granted { configureAudio() } else { microphoneDenied() }
+                    }
+                    return
+                case .denied, .restricted:
+                    microphoneDenied()
+                    return
+                default:
+                    break
+                }
+            }
             audioCapture?.stop()
             do {
                 if selected.id != SimulatorInput.source.id && selected.id != SimulatorInput.none.id {
@@ -525,9 +545,18 @@ final class ShowSession: @preconcurrency ControlRouter {
                                                   offset: AVOffset(milliseconds: Int(settings.avOffset.rounded())))
     }
 
+    /// Opens the privacy pane for the selected source: Microphone for devices, audio recording for the Serato tap.
     func openAudioPrivacySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
+        let pane = availableAudio.first(where: { $0.id == settings.audioSource })?.kind == .device
+            ? "Privacy_Microphone" : "Privacy_AudioCapture"
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    private func microphoneDenied() {
+        report("Microphone access is off for On One Visuals. Turn it on in System Settings › Privacy & Security › Microphone, then pick the input again.")
+        settings.audioSource = currentAudio ?? SimulatorInput.source.id
+        openAudioPrivacySettings()
     }
 
     func setParameter(_ parameter: ParamID, value: Float) {

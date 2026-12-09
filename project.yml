@@ -44,6 +44,7 @@ targets:
         # Ad-hoc signing + hardened runtime rejects Xcode's separately signed debug dylib.
         ENABLE_DEBUG_DYLIB: NO
         OTHER_CODE_SIGN_FLAGS: --options runtime
+        CODE_SIGN_ENTITLEMENTS: App/OnOneVisuals.entitlements
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: App/Info.plist
         MARKETING_VERSION: "0.1.0"
