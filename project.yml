@@ -1,0 +1,75 @@
+name: OnOneVisuals
+options:
+  deploymentTarget:
+    macOS: "14.2"
+settings:
+  base:
+    ARCHS: arm64
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+packages:
+  OOCore:
+    path: Packages/OOCore
+  OOAudio:
+    path: Packages/OOAudio
+  OOTempo:
+    path: Packages/OOTempo
+  OOSerato:
+    path: Packages/OOSerato
+  OOSim:
+    path: Packages/OOSim
+  OOControl:
+    path: Packages/OOControl
+  OOMod:
+    path: Packages/OOMod
+  OORender:
+    path: Packages/OORender
+  OOAssets:
+    path: Packages/OOAssets
+  OOOutput:
+    path: Packages/OOOutput
+targets:
+  OnOneVisuals:
+    type: application
+    platform: macOS
+    sources:
+      - path: App
+        excludes: [Info.plist]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onone.visuals
+        PRODUCT_NAME: OnOneVisuals
+        ENABLE_HARDENED_RUNTIME: YES
+        OTHER_CODE_SIGN_FLAGS: --options runtime
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: App/Info.plist
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: 1
+    dependencies:
+      - package: OOCore
+      - package: OOAudio
+      - package: OOTempo
+      - package: OOSerato
+      - package: OOSim
+      - package: OOControl
+      - package: OOMod
+      - package: OORender
+      - package: OOAssets
+      - package: OOOutput
+  OnOneVisualsTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [AppTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.onone.visuals.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  OnOneVisuals:
+    build:
+      targets:
+        OnOneVisuals: all
+    test:
+      targets:
+        - OnOneVisualsTests

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>On One Visuals</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Listen to the DJ mix to drive the visuals.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Use an audio input to drive the visuals.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Use a camera as a source for the visuals.</string>
+</dict>
+</plist>
