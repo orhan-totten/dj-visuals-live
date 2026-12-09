@@ -631,6 +631,37 @@ final class ShowSession: @preconcurrency ControlRouter {
         } catch { report(error.localizedDescription) }
     }
 
+    func isUserPreset(_ preset: Preset) -> Bool { userPresets.contains { $0.id == preset.id } }
+
+    func renamePreset(_ preset: Preset, to name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, let index = userPresets.firstIndex(where: { $0.id == preset.id }) else { return }
+        var updated = userPresets[index]
+        updated.name = clean
+        do {
+            try store.save(updated)
+            userPresets[index] = updated
+        } catch { report(error.localizedDescription) }
+    }
+
+    /// Writes the Preview look into an existing user preset.
+    func overwritePreset(_ preset: Preset) {
+        working.selectedPreset = preset.id
+        savePreset(name: preset.name, updating: true)
+    }
+
+    func deletePreset(_ preset: Preset) {
+        guard let index = userPresets.firstIndex(where: { $0.id == preset.id }) else { return }
+        do {
+            try store.delete(preset)
+            userPresets.remove(at: index)
+            for (slot, id) in banks.slots where id == preset.id { banks.slots[slot] = nil }
+            save(banks, to: "Banks.json")
+            if working.selectedPreset == preset.id { working.selectedPreset = nil }
+            notice = "Deleted \(preset.name)"
+        } catch { report(error.localizedDescription) }
+    }
+
     func favourite(_ preset: Preset) {
         guard let index = userPresets.firstIndex(where: { $0.id == preset.id }) else { return }
         var updated = userPresets[index]
@@ -666,6 +697,64 @@ final class ShowSession: @preconcurrency ControlRouter {
     }
 
     func thumbnail(for asset: StoredAsset) -> URL? { assetLibrary?.thumbnail(for: asset) }
+
+    // MARK: Media in the look
+
+    /// Whether the Preview look shows this asset as its canvas or an emblem.
+    func isUsed(_ asset: StoredAsset) -> Bool {
+        let look = working.preview
+        return look.scene.assets.values.contains(asset.id) || look.layer?.scene.assets.values.contains(asset.id) == true
+            || look.overlays.contains { $0.assetID == asset.id }
+    }
+
+    func asset(id: AssetID?) -> StoredAsset? { id.flatMap { id in media.first { $0.id == id } } }
+
+    func removeOverlay(at index: Int) {
+        editLook { look in
+            guard look.overlays.indices.contains(index) else { return }
+            look.overlays.remove(at: index)
+        }
+    }
+
+    func setOverlay(_ index: Int, _ parameter: ParamID, to value: Float) {
+        editLook { look in
+            guard look.overlays.indices.contains(index) else { return }
+            look.overlays[index].params[parameter] = .scalar(value)
+        }
+    }
+
+    /// Takes the photo or video off the canvas; a media-only scene falls back to an audio scene.
+    func clearCanvas() {
+        editLook { look in
+            look.scene.assets["source"] = nil
+            if ["canvas", "canvas-filter", "deck-split"].contains(look.scene.sceneID) {
+                look.scene.sceneID = "smoke"
+                look.scene.mode = ShowCatalog.scenes.first { $0.id == "smoke" }?.modes.first
+            }
+        }
+    }
+
+    /// Removes the asset from Preview, Program and the library, deleting the copy the app made.
+    func deleteAsset(_ asset: StoredAsset) {
+        let strip = { (look: inout Look) in
+            look.overlays.removeAll { $0.assetID == asset.id }
+            for (key, id) in look.scene.assets where id == asset.id { look.scene.assets[key] = nil }
+            if let layer = look.layer {
+                for (key, id) in layer.scene.assets where id == asset.id { look.layer?.scene.assets[key] = nil }
+            }
+        }
+        editLook(strip)
+        if !settings.liveEdit {
+            strip(&working.program)
+            working.savedProgram = working.program
+        }
+        do {
+            try assetLibrary?.remove(asset)
+            media = assetLibrary?.all ?? []
+            publishShow()
+            notice = "Deleted \(asset.record.name)"
+        } catch { report("\(asset.record.name) · \(error.localizedDescription)") }
+    }
 
     func importFiles(_ urls: [URL], useImmediately: Bool = true) {
         Task {

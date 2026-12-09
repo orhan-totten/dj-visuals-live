@@ -93,6 +93,7 @@ final class ShowRenderer: @unchecked Sendable {
     private let basePool: OutputTexturePool
     private let monitorPool: OutputTexturePool
     private let previewPool: OutputTexturePool
+    private let previewOverlayPool: OutputTexturePool
     private let auxiliaryPool: OutputTexturePool
     private var outputPools: [String: OutputTexturePool] = [:]
     private var syphon: [String: SyphonPublisher] = [:]
@@ -136,7 +137,8 @@ final class ShowRenderer: @unchecked Sendable {
         basePool = OutputTexturePool(device: device, capacity: 5)
         monitorPool = OutputTexturePool(device: device)
         previewPool = OutputTexturePool(device: device)
-        auxiliaryPool = OutputTexturePool(device: device, capacity: 5)
+        auxiliaryPool = OutputTexturePool(device: device, capacity: 9)
+        previewOverlayPool = OutputTexturePool(device: device, capacity: 6)
         timer = DispatchSource.makeTimerSource(queue: worker)
         // Match the fastest attached display (120 Hz on ProMotion) so every refresh gets a new frame;
         // a 60 Hz timer drifting against a 120 Hz display shows uneven frame pacing.
@@ -199,6 +201,8 @@ final class ShowRenderer: @unchecked Sendable {
         encodeLook(state.program, graph: programGraph, mod: programMod, assets: assets, at: now, into: raw, commands: buffer,
                    kickBoost: state.cues.kickBoost && panic == 1)
         encodeLook(state.preview, graph: previewGraph, mod: previewMod, assets: assets, at: now, into: preview, commands: buffer)
+        let previewShown = compositeEmblems(state.preview.overlays, over: preview, assets: assets,
+                                            pool: previewOverlayPool, buffer: buffer, at: now, leases: &leases)
         if state.cues.freeze && freeze == nil { freeze = previousBase }
         if !state.cues.freeze { freeze = nil }
 
@@ -215,16 +219,9 @@ final class ShowRenderer: @unchecked Sendable {
         leases.append(main)
         if let prior { leases.append(prior) }
         let logoAsset = state.program.overlays.first(where: { $0.kind == .emblem })?.assetID.flatMap { assets[$0] }
-        var picture = main
         let showLogo = flash && state.cues.logo && logoAsset != nil
-        if !state.program.overlays.isEmpty, let logoAsset, !showLogo,
-           let withLogo = auxiliaryPool.acquire(width: main.texture.width, height: main.texture.height, at: now) {
-            blitter.encode(main.texture, to: withLogo.texture, in: buffer, aspect: .stretch,
-                           blend: logoAsset.texture, blendAmount: 1, overlay: true)
-            leases.append(withLogo)
-            leases.append(logoAsset)
-            picture = withLogo
-        }
+        let picture = showLogo ? main : compositeEmblems(state.program.overlays, over: main, assets: assets,
+                                                         pool: auxiliaryPool, buffer: buffer, at: now, leases: &leases)
         blitter.encode(showLogo ? logoAsset?.texture : picture.texture, to: program.texture, in: buffer, aspect: .fit,
                        gain: gain, invert: state.cues.invert && flash,
                        whiteMix: flash && (state.cues.flash || strobe || dropping) ? 0.78 : 0,
@@ -306,7 +303,7 @@ final class ShowRenderer: @unchecked Sendable {
                     self.inFlight = false
                     if success {
                         for (stream, frame) in finished { stream.submit(frame) }
-                        self.exchange.preview.submit(preview)
+                        self.exchange.preview.submit(previewShown)
                         self.exchange.program.submit(sharedProgram)
                         if state.recording { self.recorder.publish(recording) }
                         self.report(at: now, gpu: duration, limited: limited)
@@ -343,6 +340,26 @@ final class ShowRenderer: @unchecked Sendable {
             mediaFrames[id] = nil
         }
         return assets
+    }
+
+    /// Draws each emblem over the frame in order, at its own position, size and opacity.
+    private func compositeEmblems(_ overlays: [Look.Overlay], over base: OutputFrame, assets: [AssetID: OutputFrame],
+                                  pool: OutputTexturePool, buffer: any MTLCommandBuffer, at now: SignalTime,
+                                  leases: inout [OutputFrame]) -> OutputFrame {
+        var current = base
+        for overlay in overlays where overlay.kind == .emblem {
+            let opacity = overlay.params["opacity"]?.scalar ?? 1
+            guard opacity > 0, let id = overlay.assetID, let logo = assets[id],
+                  let next = pool.acquire(width: base.texture.width, height: base.texture.height, at: now) else { continue }
+            let placement = OverlayPlacement(x: overlay.params["x"]?.scalar ?? 0.5, y: overlay.params["y"]?.scalar ?? 0.5,
+                                             size: overlay.params["size"]?.scalar ?? 1.0 / 3.0)
+            blitter.encode(current.texture, to: next.texture, in: buffer, aspect: .stretch,
+                           blend: logo.texture, blendAmount: opacity, overlay: true, placement: placement)
+            leases.append(next)
+            leases.append(logo)
+            current = next
+        }
+        return current
     }
 
     /// Tempo arrives at ~30 Hz; carry the beat forward to this frame's time so beat-synced motion is smooth.

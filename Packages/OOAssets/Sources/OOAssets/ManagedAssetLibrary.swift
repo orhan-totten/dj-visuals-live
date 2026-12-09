@@ -73,6 +73,21 @@ public final class ManagedAssetLibrary: AssetLibrary, Sendable {
         }
     }
 
+    /// Removes an asset from the library. Managed media and the thumbnail are deleted;
+    /// referenced files outside the library are left where they are.
+    public func remove(id: AssetID) throws {
+        try writer.withLock { _ in
+            var updated = records.withLock { $0 }
+            guard let asset = updated.removeValue(forKey: id) else { throw AssetError.missingAsset(id) }
+            try save(updated)
+            if asset.storage == .managed, let path = asset.mediaPath, Self.isRelative(path), path.hasPrefix("Media/") {
+                let top = path.split(separator: "/").prefix(2).joined(separator: "/")
+                try? FileManager.default.removeItem(at: root.appending(path: top))
+            }
+            if let thumb = thumbnailURL(for: asset) { try? FileManager.default.removeItem(at: thumb) }
+        }
+    }
+
     public func mediaURL(for asset: AssetRecord) throws -> URL {
         guard let path = asset.mediaPath else { throw AssetError.missingAsset(asset.id) }
         if asset.storage == .reference, path.hasPrefix("/") {

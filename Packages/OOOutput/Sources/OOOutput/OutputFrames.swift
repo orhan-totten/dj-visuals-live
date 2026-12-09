@@ -62,6 +62,19 @@ public final class OutputTexturePool {
     }
 }
 
+/// Where an overlay sits: centre in 0…1 frame coordinates (y down) and size as a fraction of the frame.
+public struct OverlayPlacement: Equatable, Sendable {
+    public var x: Float
+    public var y: Float
+    public var size: Float
+
+    public init(x: Float = 0.5, y: Float = 0.5, size: Float = 1.0 / 3.0) {
+        self.x = x
+        self.y = y
+        self.size = size
+    }
+}
+
 public final class OutputBlitter: Sendable {
     private let pipeline: any MTLRenderPipelineState
 
@@ -78,7 +91,8 @@ public final class OutputBlitter: Sendable {
     public func encode(_ source: (any MTLTexture)?, to target: any MTLTexture, in buffer: any MTLCommandBuffer,
                        aspect: OutputAspect, testPattern: Bool = false,
                        gain: Float = 1, invert: Bool = false, whiteMix: Float = 0,
-                       blend: (any MTLTexture)? = nil, blendAmount: Float = 0, overlay: Bool = false) {
+                       blend: (any MTLTexture)? = nil, blendAmount: Float = 0, overlay: Bool = false,
+                       placement: OverlayPlacement = OverlayPlacement()) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
@@ -97,12 +111,14 @@ public final class OutputBlitter: Sendable {
         }
         var options = SIMD4(gain, invert ? 1 : 0, whiteMix, testPattern ? 1 : 0)
         var mix = SIMD2(blend == nil ? 0 : blendAmount, overlay ? 1 : 0)
+        var place = SIMD4(placement.x, placement.y, max(0.02, placement.size), 0)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentTexture(source, index: 0)
         encoder.setFragmentTexture(blend, index: 1)
         encoder.setFragmentBytes(&uvScale, length: MemoryLayout.size(ofValue: uvScale), index: 0)
         encoder.setFragmentBytes(&options, length: MemoryLayout.size(ofValue: options), index: 1)
         encoder.setFragmentBytes(&mix, length: MemoryLayout.size(ofValue: mix), index: 2)
+        encoder.setFragmentBytes(&place, length: MemoryLayout.size(ofValue: place), index: 3)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 
@@ -116,7 +132,8 @@ public final class OutputBlitter: Sendable {
     }
     fragment float4 outputFragment(Vertex in [[stage_in]], texture2d<float> source [[texture(0)]],
                                    texture2d<float> second [[texture(1)]], constant float2 &scale [[buffer(0)]],
-                                   constant float4 &options [[buffer(1)]], constant float2 &blend [[buffer(2)]]) {
+                                   constant float4 &options [[buffer(1)]], constant float2 &blend [[buffer(2)]],
+                                   constant float4 &place [[buffer(3)]]) {
         if (options.w > 0) {
             const float3 bars[8] = { float3(.75), float3(.75,.75,0), float3(0,.75,.75), float3(0,.75,0),
                                      float3(.75,0,.75), float3(.75,0,0), float3(0,0,.75), float3(0) };
@@ -133,7 +150,7 @@ public final class OutputBlitter: Sendable {
                 float textureAspect = float(second.get_width()) / float(second.get_height());
                 float sourceAspect = float(source.get_width()) / float(source.get_height());
                 float relative = textureAspect / sourceAspect;
-                float2 logoUV = (uv - .5) * float2(max(1., 1. / relative), max(1., relative)) * 3 + .5;
+                float2 logoUV = (uv - place.xy) * float2(max(1., 1. / relative), max(1., relative)) / place.z + .5;
                 if (all(logoUV >= 0) && all(logoUV <= 1)) {
                     float4 logo = second.sample(linear, logoUV);
                     color = mix(color, logo.rgb, logo.a * blend.x);

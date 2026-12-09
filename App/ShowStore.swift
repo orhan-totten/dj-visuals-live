@@ -140,6 +140,14 @@ struct ShowStore: Sendable {
         try writeJSON(preset, to: presetsDirectory.appending(path: preset.id.uuidString + ".oovpreset"))
     }
 
+    func delete(_ preset: Preset) throws {
+        let url = presetsDirectory.appending(path: preset.id.uuidString + ".oovpreset")
+        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        if let thumb = preset.thumbnailID {
+            try? FileManager.default.removeItem(at: snapshotsDirectory.appending(path: thumb + ".png"))
+        }
+    }
+
     private func writeJSON<Value: Encodable>(_ value: Value, to url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()

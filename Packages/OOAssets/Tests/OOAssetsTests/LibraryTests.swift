@@ -88,3 +88,26 @@ func writeImage(_ url: URL, type: UTType, translucent: Bool) throws {
     CGImageDestinationAddImage(writer, image, nil)
     try #require(CGImageDestinationFinalize(writer))
 }
+
+@Test func removingAnAssetDeletesItsManagedFilesOnly() async throws {
+    let folder = try fixtureFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let logo = folder.appending(path: "Logo.png")
+    let poster = folder.appending(path: "Poster.jpg")
+    try writeImage(logo, type: .png, translucent: true)
+    try writeImage(poster, type: .jpeg, translucent: false)
+    let library = try ManagedAssetLibrary(root: folder.appending(path: "Library"))
+    let managed = try await library.importAsset(at: logo)
+    let referenced = try await library.importAsset(at: poster, storage: .reference)
+    let media = try library.mediaURL(for: managed)
+    let thumb = try #require(library.thumbnailURL(for: managed))
+
+    try library.remove(id: managed.id)
+    try library.remove(id: referenced.id)
+    #expect(library.allAssets().isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: media.path))
+    #expect(!FileManager.default.fileExists(atPath: thumb.path))
+    #expect(FileManager.default.fileExists(atPath: poster.path), "the user's own file is never deleted")
+    #expect(try ManagedAssetLibrary(root: library.root).allAssets().isEmpty)
+    #expect(throws: AssetError.self) { try library.remove(id: managed.id) }
+}

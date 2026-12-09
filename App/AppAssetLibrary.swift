@@ -53,6 +53,8 @@ final class AppAssetLibrary: Sendable {
         try await managed.importAsset(at: url)
     }
 
+    func remove(_ asset: StoredAsset) throws { try managed.remove(id: asset.id) }
+
     func thumbnail(for asset: StoredAsset) -> URL? { managed.thumbnailURL(for: asset.record) }
 
     /// A still texture for images, nil for moving media (use `player`).

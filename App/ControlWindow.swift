@@ -110,8 +110,9 @@ struct ControlWindow: View {
 
 private struct LibraryColumn: View {
     @Bindable var session: ShowSession
-    @State private var tab = 0
+    @AppStorage("libraryTab") private var tab = 0
     @State private var importing = false
+    @State private var savingPreset = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -176,19 +177,70 @@ private struct LibraryColumn: View {
     }
 
     private var presets: some View {
-        List(session.presets) { preset in
-            Button { session.load(preset) } label: {
-                HStack {
+        VStack(spacing: 6) {
+            Button { savingPreset = true } label: { Label("Save current look…", systemImage: "square.and.arrow.down") }
+                .frame(maxWidth: .infinity)
+                .popover(isPresented: $savingPreset, arrowEdge: .trailing) {
+                    PresetSaver(session: session) { savingPreset = false }.padding().frame(width: 280)
+                }
+            List {
+                Section("My presets") {
+                    if session.userPresets.isEmpty {
+                        Text("Save a look and it appears here. Drag it onto a pad to play it.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(session.userPresets) { PresetRow(session: session, preset: $0) }
+                }
+                Section("Factory") {
+                    ForEach(ShowCatalog.factory) { PresetRow(session: session, preset: $0) }
+                }
+            }
+        }
+    }
+}
+
+private struct PresetRow: View {
+    let session: ShowSession
+    let preset: Preset
+    @State private var renaming = false
+    @State private var confirmDelete = false
+    @State private var newName = ""
+
+    var body: some View {
+        let mine = session.isUserPreset(preset)
+        Button { session.load(preset) } label: {
+            HStack {
+                if mine {
                     Image(systemName: preset.isFavourite ? "star.fill" : "star").foregroundStyle(.yellow)
                         .onTapGesture { session.favourite(preset) }
-                    Text(preset.name)
-                    Spacer()
                 }
-                .contentShape(Rectangle())
+                Text(preset.name)
+                Spacer()
             }
-            .buttonStyle(.plain)
-            .draggable(preset.id.uuidString)
-            .listRowBackground(preset.id == session.working.selectedPreset ? Color.accentColor.opacity(0.3) : nil)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .draggable(preset.id.uuidString)
+        .listRowBackground(preset.id == session.working.selectedPreset ? Color.accentColor.opacity(0.3) : nil)
+        .contextMenu {
+            Button("Load into Preview") { session.load(preset) }
+            if mine {
+                Button(preset.isFavourite ? "Remove from favourites" : "Add to favourites") { session.favourite(preset) }
+                Button("Update with current look") { session.overwritePreset(preset) }
+                Button("Rename…") { newName = preset.name; renaming = true }
+                Divider()
+                Button("Delete…", role: .destructive) { confirmDelete = true }
+            }
+        }
+        .alert("Rename preset", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Rename") { session.renamePreset(preset, to: newName) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete \"\(preset.name)\"?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) { session.deletePreset(preset) }
+        } message: {
+            Text("Pads using it are cleared. This cannot be undone.")
         }
     }
 }
@@ -196,6 +248,7 @@ private struct LibraryColumn: View {
 private struct AssetTile: View {
     let session: ShowSession
     let asset: StoredAsset
+    @State private var confirmDelete = false
 
     var body: some View {
         VStack(spacing: 2) {
@@ -208,17 +261,29 @@ private struct AssetTile: View {
                     Image(systemName: "play.circle.fill").foregroundStyle(.white.opacity(0.8))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(4)
                 }
+                if session.isUsed(asset) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.white, Color.accentColor)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(4)
+                }
             }
             .frame(height: 64)
             .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(RoundedRectangle(cornerRadius: 4).stroke(session.isUsed(asset) ? Color.accentColor : .clear, lineWidth: 2))
             Text(asset.record.name).font(.caption2).lineLimit(1)
         }
         .onTapGesture { session.useAsset(asset) }
         .contextMenu {
             Button("Use as canvas") { session.useAsset(asset, asEmblem: false) }
-            Button("Use as emblem") { session.useAsset(asset, asEmblem: true) }
+            Button("Add as emblem") { session.useAsset(asset, asEmblem: true) }
+            Divider()
+            Button("Delete from library…", role: .destructive) { confirmDelete = true }
         }
-        .help(asset.record.name)
+        .confirmationDialog("Delete \"\(asset.record.name)\" from the library?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) { session.deleteAsset(asset) }
+        } message: {
+            Text("It is removed from the current look and the app's copy is deleted. Your original file is not touched.")
+        }
+        .help("\(asset.record.name) · click to use, right-click for more")
     }
 }
 
@@ -226,6 +291,7 @@ private struct AssetTile: View {
 
 private struct CenterColumn: View {
     @Bindable var session: ShowSession
+    @State private var savingPreset = false
 
     var body: some View {
         VStack(spacing: 10) {
@@ -239,6 +305,13 @@ private struct CenterColumn: View {
                     .help("Take Preview to Program (Enter)")
                     Toggle("Live", isOn: $session.settings.liveEdit).toggleStyle(.button).controlSize(.small)
                         .help("Edits go straight to Program")
+                    Button { savingPreset = true } label: { Label("Save", systemImage: "square.and.arrow.down") }
+                        .controlSize(.small)
+                        .keyboardShortcut("s", modifiers: .command)
+                        .help("Save the Preview look as a preset (⌘S)")
+                        .popover(isPresented: $savingPreset, arrowEdge: .bottom) {
+                            PresetSaver(session: session) { savingPreset = false }.padding().frame(width: 280)
+                        }
                 }
                 Monitor(title: "PROGRAM", frames: session.exchange.program, session: session, live: true)
             }
@@ -406,7 +479,7 @@ private struct EventButton: View {
 
 private struct Inspector: View {
     @Bindable var session: ShowSession
-    @State private var tab = "Tune"
+    @AppStorage("inspectorTab") private var tab = "Tune"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -448,6 +521,8 @@ private struct Inspector: View {
     }
 
     @ViewBuilder private var look: some View {
+        MediaInLook(session: session)
+        Divider()
         Text("Palette").font(.headline)
         ForEach(ShowCatalog.palettes) { palette in
             Button { session.editLook { $0.palette = palette.colors } } label: {
@@ -468,30 +543,117 @@ private struct Inspector: View {
             Button("Shuffle (X)") { session.perform(.shuffle) }
             Button("Roll scene (N)") { session.perform(.rollScene) }
         }
-        PresetSaver(session: session)
     }
 }
 
 private struct PresetSaver: View {
     let session: ShowSession
+    var onDone: () -> Void = {}
     @State private var name = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Save preset").font(.headline)
-            TextField("Name", text: $name)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Save look as preset").font(.headline)
+            Text("Saves what Preview shows: scene, settings, palette, effects, canvas and emblems.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("Name", text: $name, prompt: Text(session.selectedScene.name))
+                .onSubmit(saveNew)
             HStack {
-                Button("Save new") {
-                    session.savePreset(name: name.isEmpty ? session.selectedScene.name : name, updating: false)
-                    name = ""
-                }
-                if session.selectedPreset.map({ !ShowCatalog.factory.contains($0) }) == true {
-                    Button("Update \"\(session.selectedPreset?.name ?? "")\"") {
-                        session.savePreset(name: session.selectedPreset?.name ?? name, updating: true)
+                Button("Save new", action: saveNew).keyboardShortcut(.defaultAction)
+                if let current = session.selectedPreset, session.isUserPreset(current) {
+                    Button("Update \"\(current.name)\"") {
+                        session.overwritePreset(current)
+                        onDone()
                     }
                 }
             }
         }
+    }
+
+    private func saveNew() {
+        session.savePreset(name: name.isEmpty ? session.selectedScene.name : name, updating: false)
+        name = ""
+        onDone()
+    }
+}
+
+private struct MediaInLook: View {
+    let session: ShowSession
+
+    private static let positions: [(String, Float, Float)] = [
+        ("Centre", 0.5, 0.5), ("Top left", 0.15, 0.17), ("Top right", 0.85, 0.17),
+        ("Bottom left", 0.15, 0.83), ("Bottom right", 0.85, 0.83),
+    ]
+
+    var body: some View {
+        let look = session.working.preview
+        Text("Media in this look").font(.headline)
+        if let canvas = look.scene.assets["source"] {
+            HStack {
+                thumb(canvas)
+                VStack(alignment: .leading) {
+                    Text("Canvas").font(.caption).foregroundStyle(.secondary)
+                    Text(session.asset(id: canvas)?.record.name ?? "Missing media").lineLimit(1)
+                }
+                Spacer()
+                Button { session.clearCanvas() } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove the canvas")
+            }
+        }
+        ForEach(Array(look.overlays.enumerated()), id: \.offset) { index, overlay in
+            if overlay.kind == .emblem { emblem(overlay, at: index) }
+        }
+        if look.scene.assets["source"] == nil && !look.overlays.contains(where: { $0.kind == .emblem }) {
+            Text("None. Click a tile in Assets to add it: photos and videos become the canvas, logos with transparency become emblems.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func emblem(_ overlay: Look.Overlay, at index: Int) -> some View {
+        let x = overlay.params["x"]?.scalar ?? 0.5
+        let y = overlay.params["y"]?.scalar ?? 0.5
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                thumb(overlay.assetID)
+                VStack(alignment: .leading) {
+                    Text("Emblem").font(.caption).foregroundStyle(.secondary)
+                    Text(session.asset(id: overlay.assetID)?.record.name ?? "Missing media").lineLimit(1)
+                }
+                Spacer()
+                Button { session.removeOverlay(at: index) } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove this emblem")
+            }
+            Picker("Position", selection: Binding(
+                get: { Self.positions.firstIndex { abs($0.1 - x) < 0.01 && abs($0.2 - y) < 0.01 } ?? 0 },
+                set: { choice in
+                    session.setOverlay(index, "x", to: Self.positions[choice].1)
+                    session.setOverlay(index, "y", to: Self.positions[choice].2)
+                })) {
+                ForEach(Self.positions.indices, id: \.self) { Text(Self.positions[$0].0).tag($0) }
+            }
+            LabeledContent("Size") {
+                Slider(value: Binding(get: { overlay.params["size"]?.scalar ?? 1.0 / 3.0 },
+                                      set: { session.setOverlay(index, "size", to: $0) }), in: 0.05...1)
+            }
+            LabeledContent("Opacity") {
+                Slider(value: Binding(get: { overlay.params["opacity"]?.scalar ?? 1 },
+                                      set: { session.setOverlay(index, "opacity", to: $0) }), in: 0...1)
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(.gray.opacity(0.12)))
+    }
+
+    @ViewBuilder private func thumb(_ id: AssetID?) -> some View {
+        Group {
+            if let asset = session.asset(id: id), let url = session.thumbnail(for: asset), let image = NSImage(contentsOf: url) {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Rectangle().fill(.gray.opacity(0.3))
+            }
+        }
+        .frame(width: 40, height: 28)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
     }
 }
 
