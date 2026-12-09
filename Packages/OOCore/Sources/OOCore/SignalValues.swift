@@ -31,6 +31,10 @@ extension SignalSample: Equatable where Value: Equatable {}
 public struct AudioFeatures: Equatable, Sendable, BitwiseCopyable {
     public var rms: Float = 0
     public var peak: Float = 0
+    /// Source levels in dBFS before manual and automatic gain.
+    public var rmsDBFS: Float = -120
+    public var peakDBFS: Float = -120
+    public var automaticGainDB: Float = 0
     public var lufsShort: Float = -120
     public var sub: Float = 0
     public var kick: Float = 0
@@ -62,9 +66,14 @@ public struct TempoState: Equatable, Sendable, BitwiseCopyable {
     public var beat: Double = 0
     public var beatPhase: Double = 0
     public var barPhase: Double = 0
+    public var beatInBar: Int = 1
     public var bar: Int = 1
     public var phrase: Int = 1
+    public var barInPhrase: Int = 1
+    public var phraseLengthBars: Int = 8
     public var peerCount: Int = 0
+    public var lastBeatTime: SignalTime?
+    public var nextBeatTime: SignalTime?
 
     public init() {}
 }

@@ -5,6 +5,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef struct {
+    float logBins[32];
+    float linearBins[512];
+} OOSpectrumStorage;
+
 typedef struct OOSignalChannel OOSignalChannel;
 
 OOSignalChannel *OOSignalChannelCreate(size_t size);
