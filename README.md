@@ -44,7 +44,7 @@ audio input works.
 
 ## Build from source
 
-Needs Xcode 16 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+Needs Xcode 16 or later and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```bash
 scripts/run.sh        # build the Debug app, sign it and open it
