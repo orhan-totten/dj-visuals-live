@@ -29,3 +29,9 @@ Subsequent workstreams can extend these contracts compatibly and must record pub
 ## CI
 
 `scripts/ci.sh` uses the XcodeGen on PATH, builds and tests the arm64 Xcode scheme, and runs each package suite in its own `.build` directory. On a runner that already restricts subprocesses, `ONONE_CI_NESTED_SANDBOX=0` avoids a second sandbox for local SwiftPM manifests. `ONONE_CI_HEADLESS=1` builds the same app and XCTest bundle and runs the bundle directly without Xcode's test-manager service.
+
+## Foundation render path
+
+`PulseSimulator` publishes a simulated kick band on a background timer. The SwiftUI Program monitor and the AppKit output use `CAMetalLayer` drawables. Each surface drives `PulseScene` from a `CAMetalDisplayLink` on a dedicated render thread. Each callback samples the bus, passes a `FrameContext` to the scene, submits a clear pass and presents the drawable. AppKit owns window placement, backing scale and cursor rectangles on the main thread.
+
+On launch the output uses another display at fullscreen size when available. On a single display it opens as a borderless window. The control window's **O** shortcut toggles the output. The output accepts **F** or a double-click for fullscreen and **Esc** to leave fullscreen.
