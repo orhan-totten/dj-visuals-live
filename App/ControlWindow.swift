@@ -905,8 +905,10 @@ private struct ModEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("\(param.name) reacts to…").font(.headline)
-            ForEach(slots.indices, id: \.self) { index in
-                SlotRow(slot: Binding(get: { slots[index] }, set: { update(index, $0) }),
+            ForEach(Array(slots.enumerated()), id: \.offset) { index, current in
+                // SwiftUI can read a row's binding once more after the row is removed, so never index blindly.
+                SlotRow(slot: Binding(get: { slots.indices.contains(index) ? slots[index] : current },
+                                      set: { update(index, $0) }),
                         remove: { remove(index) })
                 Divider()
             }
