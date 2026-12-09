@@ -6,7 +6,7 @@ public enum AutoPilotMode: Codable, Equatable, Sendable {
     case off, bars(Bars), timer(Double), trackChange, drop
 }
 
-public enum PresetPool: Codable, Equatable, Sendable {
+public enum PresetPool: Codable, Hashable, Sendable {
     case folder(String), bank(Int), favourites, tagged(String), shuffleScenes
 
     func presets(library: PresetLibrary, banks: PresetBanks) -> [PresetEntry] {

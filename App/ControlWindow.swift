@@ -60,6 +60,10 @@ struct ControlWindow: View {
         } message: {
             Text("Output is not protected against fast flashes. Turn it back on before a public show.")
         }
+        .sheet(isPresented: Binding(get: { session.onboarding && !session.restorePrompt },
+                                    set: { if !$0 { session.finishOnboarding() } })) {
+            OnboardingGuide(session: session)
+        }
         .alert("Restore the last show?", isPresented: $session.restorePrompt) {
             Button("Restore") { session.recover(true) }
             Button("Start fresh", role: .cancel) { session.recover(false) }
@@ -216,6 +220,7 @@ private struct PresetRow: View {
                 }
                 Text(preset.name)
                 Spacer()
+                EnergyDots(rating: preset.energyRating)
             }
             .contentShape(Rectangle())
         }
@@ -227,6 +232,13 @@ private struct PresetRow: View {
             if mine {
                 Button(preset.isFavourite ? "Remove from favourites" : "Add to favourites") { session.favourite(preset) }
                 Button("Update with current look") { session.overwritePreset(preset) }
+                Menu("Energy") {
+                    ForEach(EnergyDots.levels, id: \.0) { level, label in
+                        Button("\(level) · \(label)") { session.setEnergy(preset, to: level) }
+                    }
+                    Divider()
+                    Button("Not rated") { session.setEnergy(preset, to: nil) }
+                }
                 Button("Rename…") { newName = preset.name; renaming = true }
                 Divider()
                 Button("Delete…", role: .destructive) { confirmDelete = true }
@@ -241,6 +253,26 @@ private struct PresetRow: View {
             Button("Delete", role: .destructive) { session.deletePreset(preset) }
         } message: {
             Text("Pads using it are cleared. This cannot be undone.")
+        }
+    }
+}
+
+/// Five small bars showing a preset's energy rating; nothing when unrated.
+private struct EnergyDots: View {
+    static let levels = [(1, "Calm"), (2, "Warm-up"), (3, "Groove"), (4, "Driving"), (5, "Peak time")]
+    let rating: Int?
+
+    var body: some View {
+        if let rating {
+            HStack(spacing: 1.5) {
+                ForEach(1...5, id: \.self) { level in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(level <= rating ? Color.orange : Color.gray.opacity(0.3))
+                        .frame(width: 3, height: CGFloat(4 + level * 2))
+                }
+            }
+            .frame(height: 14, alignment: .bottom)
+            .help("Energy \(rating) · \(Self.levels[rating - 1].1)")
         }
     }
 }
@@ -549,6 +581,7 @@ private struct PresetSaver: View {
     let session: ShowSession
     var onDone: () -> Void = {}
     @State private var name = ""
+    @AppStorage("lastPresetEnergy") private var energy = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -557,6 +590,10 @@ private struct PresetSaver: View {
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("Name", text: $name, prompt: Text(session.selectedScene.name))
                 .onSubmit(saveNew)
+            Picker("Energy", selection: $energy) {
+                ForEach(EnergyDots.levels, id: \.0) { level, label in Text("\(level) · \(label)").tag(level) }
+            }
+            .help("Auto-pilot uses this to pick calm looks in breakdowns and big ones on drops")
             HStack {
                 Button("Save new", action: saveNew).keyboardShortcut(.defaultAction)
                 if let current = session.selectedPreset, session.isUserPreset(current) {
@@ -570,7 +607,7 @@ private struct PresetSaver: View {
     }
 
     private func saveNew() {
-        session.savePreset(name: name.isEmpty ? session.selectedScene.name : name, updating: false)
+        session.savePreset(name: name.isEmpty ? session.selectedScene.name : name, updating: false, energy: energy)
         name = ""
         onDone()
     }
@@ -708,7 +745,11 @@ private struct InputPanel: View {
             session.settings.autoGain = $0
             session.configureAudio()
         }))
-        Button("Open audio capture permissions…") { session.openAudioPrivacySettings() }.controlSize(.small)
+        HStack {
+            Button("Open audio capture permissions…") { session.openAudioPrivacySettings() }
+            Button("Setup guide…") { session.onboarding = true }
+        }
+        .controlSize(.small)
         Divider()
         Text("Tempo").font(.headline)
         Picker("Phrase", selection: Binding(get: { session.settings.phraseBars }, set: {
@@ -1087,6 +1128,7 @@ private struct WindowReader: NSViewRepresentable {
 private struct AutoPanel: View {
     let session: ShowSession
     @State private var timerSeconds = 60.0
+    @State private var editingRules = false
 
     private enum ModeChoice: Hashable { case off, bars(Int), timer, trackChange, drop }
     private enum PoolChoice: Hashable { case shuffle, favourites, bank(Int), factory, user, tagged(String) }
@@ -1131,8 +1173,13 @@ private struct AutoPanel: View {
         if let track = session.liveTrack {
             Text("Live: \(track.artist) – \(track.title)").font(.caption).lineLimit(2)
         }
-        Button("Tag live track with current look") { session.tagLiveTrackWithCurrentLook() }
-            .disabled(session.liveTrack == nil || session.working.selectedPreset == nil)
+        HStack {
+            Button("Edit rules…") { editingRules = true }
+            Button("Tag live track") { session.tagLiveTrackWithCurrentLook() }
+                .disabled(session.liveTrack == nil || session.working.selectedPreset == nil)
+                .help("When this track goes live again, load the current preset")
+        }
+        .sheet(isPresented: $editingRules) { RulesEditor(session: session) }
     }
 
     private var tags: [String] {
@@ -1249,5 +1296,308 @@ private struct TabStrip: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 7).fill(.quaternary))
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Track rules editor
+
+private struct RulesEditor: View {
+    let session: ShowSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var rules: [TrackRule] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Track rules").font(.title2.bold())
+            Text("When a track goes live and every condition of a rule matches, its actions run. Rules run top to bottom.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let track = session.liveTrack {
+                Text("Live now: \(track.artist) – \(track.title)\(track.genre.map { " · \($0)" } ?? "")")
+                    .font(.caption).foregroundStyle(.green)
+            }
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach($rules) { $rule in
+                        RuleCard(session: session, rule: $rule) { rules.removeAll { $0.id == rule.id } }
+                    }
+                    if rules.isEmpty {
+                        Text("No rules yet. Add one, or use “Tag live track” while a track is playing.")
+                            .foregroundStyle(.secondary).padding()
+                    }
+                }
+            }
+            HStack {
+                Button { rules.append(TrackRule(conditions: [.contains(.genre, "")], results: [.setPool(.favourites)])) } label: {
+                    Label("Add rule", systemImage: "plus")
+                }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Save") {
+                    session.saveRules(TrackRules(rules))
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 640, height: 560)
+        .onAppear { rules = session.trackRules.rules }
+    }
+}
+
+private struct RuleCard: View {
+    let session: ShowSession
+    @Binding var rule: TrackRule
+    let delete: () -> Void
+
+    static let fields: [(TrackRule.Field, String)] = [
+        (.title, "Title"), (.artist, "Artist"), (.genre, "Genre"), (.album, "Album"),
+        (.comment, "Comment"), (.grouping, "Grouping"), (.key, "Key"), (.crate, "Crate"), (.playlist, "Playlist"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Toggle("On", isOn: $rule.enabled).toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                Text("When").font(.headline)
+                if let track = session.liveTrack, !TrackRules([rule]).evaluate(track).isEmpty {
+                    Text("matches the live track").font(.caption).foregroundStyle(.green)
+                }
+                Spacer()
+                Button(role: .destructive, action: delete) { Image(systemName: "trash") }.buttonStyle(.borderless)
+            }
+            ForEach(rule.conditions.indices, id: \.self) { index in
+                HStack {
+                    condition(index)
+                    Button { rule.conditions.remove(at: index) } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless).disabled(rule.conditions.count == 1)
+                }
+            }
+            Menu("and…") {
+                Button("Text matches") { rule.conditions.append(.contains(.artist, "")) }
+                Button("BPM between") { rule.conditions.append(.bpmRange(min: 120, max: 130)) }
+            }
+            .fixedSize()
+            Text("Then").font(.headline)
+            ForEach(rule.results.indices, id: \.self) { index in
+                HStack {
+                    result(index)
+                    Button { rule.results.remove(at: index) } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless).disabled(rule.results.count == 1)
+                }
+            }
+            Menu("and also…") {
+                if let first = session.presets.first { Button("Load a preset") { rule.results.append(.loadPreset(first.id)) } }
+                Button("Load a random tagged preset") { rule.results.append(.loadTaggedPreset("")) }
+                Button("Change the auto-pilot looks") { rule.results.append(.setPool(.favourites)) }
+                if let media = session.media.first { Button("Use media as canvas") { rule.results.append(.setCanvasSource(media.id)) } }
+            }
+            .fixedSize()
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.5)))
+        .opacity(rule.enabled ? 1 : 0.55)
+    }
+
+    @ViewBuilder private func condition(_ index: Int) -> some View {
+        switch rule.conditions[index] {
+        case .equals(let field, let text), .contains(let field, let text):
+            let exact = if case .equals = rule.conditions[index] { true } else { false }
+            Picker("", selection: Binding(get: { field }, set: { set(index, field: $0, exact: exact, text: text) })) {
+                ForEach(Self.fields, id: \.0) { Text($0.1).tag($0.0) }
+            }
+            .labelsHidden().frame(width: 110)
+            Picker("", selection: Binding(get: { exact }, set: { set(index, field: field, exact: $0, text: text) })) {
+                Text("contains").tag(false)
+                Text("is").tag(true)
+            }
+            .labelsHidden().frame(width: 100)
+            TextField("text", text: Binding(get: { text }, set: { set(index, field: field, exact: exact, text: $0) }))
+        case .bpmRange(let low, let high):
+            Text("BPM from")
+            TextField("", value: Binding(get: { low }, set: { rule.conditions[index] = .bpmRange(min: $0, max: high) }),
+                      format: .number).frame(width: 60)
+            Text("to")
+            TextField("", value: Binding(get: { high }, set: { rule.conditions[index] = .bpmRange(min: low, max: $0) }),
+                      format: .number).frame(width: 60)
+            Spacer()
+        }
+    }
+
+    private func set(_ index: Int, field: TrackRule.Field, exact: Bool, text: String) {
+        rule.conditions[index] = exact ? .equals(field, text) : .contains(field, text)
+    }
+
+    private enum Kind: Hashable { case preset, tagged, pool, canvas }
+
+    @ViewBuilder private func result(_ index: Int) -> some View {
+        let current = rule.results[index]
+        Picker("", selection: Binding(get: { kind(current) }, set: { change(index, to: $0) })) {
+            Text("Load preset").tag(Kind.preset)
+            Text("Load random preset tagged").tag(Kind.tagged)
+            Text("Auto-pilot looks from").tag(Kind.pool)
+            Text("Use as canvas").tag(Kind.canvas)
+        }
+        .labelsHidden().frame(width: 210)
+        switch current {
+        case .loadPreset(let id):
+            Picker("", selection: Binding(get: { id }, set: { rule.results[index] = .loadPreset($0) })) {
+                ForEach(session.presets) { Text($0.name).tag($0.id) }
+            }
+            .labelsHidden()
+        case .loadTaggedPreset(let tag):
+            TextField("tag", text: Binding(get: { tag }, set: { rule.results[index] = .loadTaggedPreset($0) }))
+        case .setPool(let pool):
+            Picker("", selection: Binding(get: { pool }, set: { rule.results[index] = .setPool($0) })) {
+                Text("Favourite presets").tag(PresetPool.favourites)
+                Text("Shuffle scenes").tag(PresetPool.shuffleScenes)
+                Text("Factory presets").tag(PresetPool.folder("Factory"))
+                Text("My presets").tag(PresetPool.folder("User"))
+                ForEach(1...PresetBank.count, id: \.self) { Text("Bank \($0)").tag(PresetPool.bank($0)) }
+            }
+            .labelsHidden()
+        case .setCanvasSource(let asset):
+            Picker("", selection: Binding(get: { asset }, set: { rule.results[index] = .setCanvasSource($0) })) {
+                ForEach(session.media) { Text($0.record.name).tag($0.id) }
+            }
+            .labelsHidden()
+        }
+    }
+
+    private func kind(_ result: TrackRule.Result) -> Kind {
+        switch result {
+        case .loadPreset: .preset
+        case .loadTaggedPreset: .tagged
+        case .setPool: .pool
+        case .setCanvasSource: .canvas
+        }
+    }
+
+    private func change(_ index: Int, to kind: Kind) {
+        switch kind {
+        case .preset: if let first = session.presets.first { rule.results[index] = .loadPreset(first.id) }
+        case .tagged: rule.results[index] = .loadTaggedPreset("")
+        case .pool: rule.results[index] = .setPool(.favourites)
+        case .canvas: if let first = session.media.first { rule.results[index] = .setCanvasSource(first.id) }
+        }
+    }
+}
+
+// MARK: - First-run guide
+
+private struct OnboardingGuide: View {
+    @Bindable var session: ShowSession
+    @State private var step = 0
+    @State private var acknowledged = false
+    @State private var importing = false
+
+    private let titles = ["Before you start", "Sound", "Serato and your controller", "Your media", "Outputs"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(titles[step]).font(.title2.bold())
+                Spacer()
+                Text("\(step + 1) of \(titles.count)").foregroundStyle(.secondary)
+            }
+            Divider()
+            Group {
+                switch step {
+                case 0: safety
+                case 1: sound
+                case 2: serato
+                case 3: media
+                default: outputs
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            Divider()
+            HStack {
+                if step > 0 { Button("Back") { step -= 1 } }
+                Spacer()
+                if step > 0 && step < titles.count - 1 { Button("Skip guide") { session.finishOnboarding() } }
+                if step < titles.count - 1 {
+                    Button("Continue") { step += 1 }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(step == 0 && !acknowledged)
+                } else {
+                    Button("Start") { session.finishOnboarding() }.keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 560, height: 460)
+        .interactiveDismissDisabled(step == 0 && !acknowledged)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .movie, .folder],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { session.importFiles(urls) }
+        }
+    }
+
+    @ViewBuilder private var safety: some View {
+        Label("Flashing lights", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.orange)
+        Text("These visuals can flash and strobe. Flashing light can trigger seizures in people with photosensitive epilepsy.")
+        Text("The flash limiter is on (Strict) and keeps output within the usual broadcast guidance. Leave it on for public shows.")
+            .foregroundStyle(.secondary)
+        Text("At venues, put a sign at the door saying the show uses flashing lights, and tell the promoter.")
+            .foregroundStyle(.secondary)
+        Toggle("I understand, and I'll warn the audience", isOn: $acknowledged)
+    }
+
+    @ViewBuilder private var sound: some View {
+        Text("Pick what the visuals listen to. With Serato running, choose Serato DJ Pro to hear the mix directly; otherwise use an audio interface, a loopback input or the microphone.")
+        Picker("Listen to", selection: Binding(get: { session.settings.audioSource }, set: { id in
+            session.settings.audioSource = id
+            session.configureAudio()
+        })) {
+            ForEach(session.availableAudio, id: \.id) { Text($0.name).tag($0.id) }
+        }
+        HStack {
+            Button("Allow microphone access") { session.requestMicrophoneAccess() }
+            Button("Allow Serato audio capture…") { session.openAudioPrivacySettings() }
+        }
+        Text("Ask macOS now so no permission prompt appears mid-set. If quiet speakers make everything max out, lower Sensitivity in the Input tab.")
+            .font(.callout).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var serato: some View {
+        Text("Tempo comes from Ableton Link when Serato shares it, otherwise from the kick drum.")
+        VStack(alignment: .leading, spacing: 4) {
+            Text("In Serato DJ Pro:").font(.headline)
+            Text("1. Setup → DJ Preferences: turn on Sync and Snap to Beatgrid.")
+            Text("2. Click Link at the top of the screen.")
+            Text("3. Keep Serato's play history on (it is by default): track names come from it.")
+        }
+        Divider()
+        Text("Controller").font(.headline)
+        if let profile = session.activeProfile {
+            Label("\(profile.name) found. Its faders and crossfader steer the visuals.", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        } else {
+            Text("Plug in your DJ controller and it is picked up automatically (DDJ-FLX4, REV1, SB3, 1000SRT, Rane One, Mixtrack Pro FX). Others can be learned in the Input tab.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var media: some View {
+        Text("Add your own photos, logos, GIFs and videos. Photos and videos become backgrounds; logos with transparency become emblems you can place and resize in the Look tab.")
+        Button { importing = true } label: { Label("Import media…", systemImage: "plus") }
+        Text("\(session.media.count) item\(session.media.count == 1 ? "" : "s") in your library.").foregroundStyle(.secondary)
+        Text("Save looks you like with ⌘S, then drag them onto the pads to play them live.")
+            .font(.callout).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var outputs: some View {
+        Text("Plug in the projector or screen, then open the Output tab to send Program to it full screen. The output window never shows menus or a cursor.")
+        Text("Keys to remember").font(.headline)
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+            GridRow { Text("Enter").bold(); Text("Take Preview to Program") }
+            GridRow { Text("Space").bold(); Text("Strobe (while held)") }
+            GridRow { Text("K").bold(); Text("Blackout") }
+            GridRow { Text("Esc Esc").bold(); Text("Panic: fade to black and stop effects") }
+            GridRow { Text("T").bold(); Text("Tap tempo") }
+            GridRow { Text("⌘S").bold(); Text("Save the look as a preset") }
+        }
+        Text("You can open this guide again from the Input tab.").font(.callout).foregroundStyle(.secondary)
     }
 }

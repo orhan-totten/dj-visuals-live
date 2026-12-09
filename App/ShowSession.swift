@@ -10,6 +10,7 @@ import OOAssets
 import OOCore
 import OOOutput
 import OOSerato
+import OOSim
 import OOTempo
 import UniformTypeIdentifiers
 
@@ -183,7 +184,8 @@ final class ShowSession: @preconcurrency ControlRouter {
         if self.serato == nil {
             // Now-playing from Serato's history files. The bridge gets a private bus so its
             // deck model cannot overwrite the app's own controller state; track changes are forwarded.
-            let bridge = LiveSeratoBridge(bus: SignalBus())
+            // The simulator's fake history sits beside the real one; it is empty unless `oosim` runs.
+            let bridge = LiveSeratoBridge(bus: SignalBus(), roots: SessionTailer.defaultRoots + [SimulatorPaths.seratoRoot])
             bridge.onEvent = { [weak self] event in self?.receiveSerato(event) }
             bridge.startHistory()
             self.serato = bridge
@@ -371,6 +373,14 @@ final class ShowSession: @preconcurrency ControlRouter {
         }
     }
 
+    func saveRules(_ rules: TrackRules) {
+        do {
+            try rules.save(to: store.root.appending(path: "Rules.json"))
+            trackRules = rules
+            notice = "Saved \(rules.rules.count) track rule\(rules.rules.count == 1 ? "" : "s")"
+        } catch { report("Rules · \(error.localizedDescription)") }
+    }
+
     func applyingLocks(_ new: Look, over old: Look) -> Look {
         var look = new
         for id in lockedParameters {
@@ -407,6 +417,21 @@ final class ShowSession: @preconcurrency ControlRouter {
         restorePrompt = initialRestore != nil
         limiterReminder = settings.flashPolicy == .off
         if initialRestore == nil { autosave() }
+    }
+
+    func finishOnboarding() {
+        settings.completedOnboarding = true
+        onboarding = false
+        autosave()
+    }
+
+    /// Asks macOS for microphone access now, so the prompt never appears mid-show.
+    func requestMicrophoneAccess() {
+        Task {
+            let granted = await CoreAudioCapture.requestInputPermission()
+            notice = granted ? "Microphone access allowed" : "Microphone access is off"
+            if !granted { openAudioPrivacySettings() }
+        }
     }
 
     func recover(_ restore: Bool) {
@@ -626,13 +651,25 @@ final class ShowSession: @preconcurrency ControlRouter {
         working.selectedPreset = preset.id
     }
 
-    func savePreset(name: String, updating: Bool) {
+    /// 1 (calm) to 5 (peak time); auto-pilot's energy matching picks presets by it.
+    func setEnergy(_ preset: Preset, to rating: Int?) {
+        guard let index = userPresets.firstIndex(where: { $0.id == preset.id }) else { return }
+        var updated = userPresets[index]
+        updated.energyRating = rating.map { min(5, max(1, $0)) }
+        do {
+            try store.save(updated)
+            userPresets[index] = updated
+        } catch { report(error.localizedDescription) }
+    }
+
+    func savePreset(name: String, updating: Bool, energy: Int? = nil) {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
         var preset = (updating ? userPresets.first { $0.id == working.selectedPreset } : nil)
             ?? Preset(name: clean, look: working.preview)
         preset.name = clean
         preset.look = working.preview
+        if let energy { preset.energyRating = min(5, max(1, energy)) }
         if let frame = exchange.preview.current() {
             let thumbID = preset.id.uuidString
             preset.thumbnailID = thumbID

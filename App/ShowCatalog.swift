@@ -88,21 +88,21 @@ enum ShowCatalog {
 
     static let factory: [Preset] = [
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b1")!, name: "Night Signal",
-               look: look(scene: "smoke", palette: 0), tags: ["ambient"]),
+               look: look(scene: "smoke", palette: 0), tags: ["ambient"], energyRating: 1),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b2")!, name: "Hot Glass",
-               look: look(scene: "kaleid", palette: 1), tags: ["warm"]),
+               look: look(scene: "kaleid", palette: 1), tags: ["warm"], energyRating: 3),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b3")!, name: "Ultraviolet",
-               look: look(scene: "geometry", palette: 2), tags: ["build"]),
+               look: look(scene: "geometry", palette: 2), tags: ["build"], energyRating: 4),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b4")!, name: "Afterlight",
-               look: look(scene: "canvas", palette: 3), tags: ["sunset"]),
+               look: look(scene: "canvas", palette: 3), tags: ["sunset"], energyRating: 2),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b5")!, name: "Cold Front",
-               look: look(scene: "bulb", palette: 4), tags: ["ambient"]),
+               look: look(scene: "bulb", palette: 4), tags: ["ambient"], energyRating: 2),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b6")!, name: "Acid Lake",
-               look: look(scene: "flow", palette: 5), tags: ["peak"]),
+               look: look(scene: "flow", palette: 5), tags: ["peak"], energyRating: 5),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b7")!, name: "Main Room",
-               look: look(scene: "rig", palette: 0), tags: ["peak"]),
+               look: look(scene: "rig", palette: 0), tags: ["peak"], energyRating: 4),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b8")!, name: "Deep Dive",
-               look: look(scene: "dive", palette: 2), tags: ["build"]),
+               look: look(scene: "dive", palette: 2), tags: ["build"], energyRating: 3),
     ]
 
     static func look(scene: String, palette: Int) -> Look {

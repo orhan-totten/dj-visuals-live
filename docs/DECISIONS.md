@@ -70,3 +70,18 @@ Now:
 - Over budget, each tile's luminance is scaled back toward its anchor, so motion continues. Only red-flash
   tiles hold the previous output.
 - Turning the limiter off asks for confirmation, and each launch reminds the user while it stays off (§15).
+
+## OOSim CLI scope and simulator history location (integration)
+
+- `oosim` writes the fake session to Application Support/OnOneVisuals/Simulator/_Serato_ rather than
+  ~/Music/_Serato_, and the app always tails that root as well. Zero setup, and a later real Serato
+  install never finds fake history.
+- Controller moves are sent from a CoreMIDI virtual source named after the profile, so the app's
+  normal auto-detect path is exercised end to end.
+- Not built: a Link peer (no Link SDK vendored yet) and audio playback into the analysis path.
+
+## Release signing
+
+- scripts/sign.sh picks Developer ID Application, else Apple Development, else ad hoc. A stable
+  identity keeps macOS microphone/audio-capture permission across rebuilds. CI stays ad hoc.
+- scripts/release.sh notarises only with a Developer ID certificate and NOTARY_PROFILE.
