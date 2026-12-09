@@ -386,8 +386,8 @@ final class ShowSession: @preconcurrency ControlRouter {
     }
 
     private var analysisSettings: AudioAnalysisSettings {
-        AudioAnalysisSettings(inputGainDB: 20 * log10(max(0.01, settings.gain)), automaticGain: settings.autoGain,
-                              buildBars: settings.phraseBars >= 16 ? 16 : 8)
+        AudioAnalysisSettings(automaticGain: settings.autoGain, buildBars: settings.phraseBars >= 16 ? 16 : 8,
+                              sensitivity: min(2, max(0, settings.gain)))
     }
 
     var presets: [Preset] { ShowCatalog.factory + userPresets }

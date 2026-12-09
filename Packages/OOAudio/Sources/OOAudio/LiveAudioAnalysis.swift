@@ -6,14 +6,40 @@ public struct AudioAnalysisSettings: Equatable, Sendable {
     public let automaticGain: Bool
     public let inputEQ: ClosedRange<Double>
     public let buildBars: Int
+    /// How hard the visuals react, applied after the levels are normalised: 0 is no reaction,
+    /// 1 the full adaptive range, 2 twice as much. Gain alone cannot calm a quiet input because
+    /// normalisation stretches whatever level arrives to the full range.
+    public let sensitivity: Float
 
     public init(inputGainDB: Float = 0, automaticGain: Bool = false,
-                inputEQ: ClosedRange<Double> = 20...20_000, buildBars: Int = 8) {
+                inputEQ: ClosedRange<Double> = 20...20_000, buildBars: Int = 8, sensitivity: Float = 1) {
+        self.sensitivity = sensitivity.isFinite ? max(0, min(2, sensitivity)) : 1
         self.inputGainDB = inputGainDB.isFinite ? max(-24, min(24, inputGainDB)) : 0
         self.automaticGain = automaticGain
         let low = max(0, min(20_000, inputEQ.lowerBound))
         self.inputEQ = low...max(low, min(20_000, inputEQ.upperBound))
         self.buildBars = buildBars == 16 ? 16 : 8
+    }
+
+    /// The features as the visuals should see them at this sensitivity.
+    public func scaled(_ features: AudioFeatures) -> AudioFeatures {
+        guard sensitivity != 1 else { return features }
+        var out = features
+        let scale = { (value: Float) in min(1, max(0, value * sensitivity)) }
+        out.rms = scale(out.rms)
+        out.peak = scale(out.peak)
+        out.energy = scale(out.energy)
+        out.sub = scale(out.sub)
+        out.kick = scale(out.kick)
+        out.bass = scale(out.bass)
+        out.lowMid = scale(out.lowMid)
+        out.snareBody = scale(out.snareBody)
+        out.vocal = scale(out.vocal)
+        out.presence = scale(out.presence)
+        out.hatsAir = scale(out.hatsAir)
+        out.inputEQ = scale(out.inputEQ)
+        out.build = scale(out.build)
+        return out
     }
 }
 
@@ -135,6 +161,7 @@ private final class FeatureAnalyzer {
     private var fast: FastAudioAnalysis
     private var structure = TrackStructure()
     private var features = AudioFeatures()
+    private var sensitivity: Float = 1
     private var meters: [RollingRange]
     private var rmsRange: RollingRange
     private var peakRange: RollingRange
@@ -159,6 +186,7 @@ private final class FeatureAnalyzer {
     }
 
     func append(left: Float, right: Float, at time: SignalTime, settings: AudioAnalysisSettings) {
+        sensitivity = settings.sensitivity
         let left = left.isFinite ? min(8, max(-8, left)) : 0
         let right = right.isFinite ? min(8, max(-8, right)) : 0
         let hasSpectrum = spectral.append(left: left * appliedGain, right: right * appliedGain)
@@ -171,7 +199,7 @@ private final class FeatureAnalyzer {
             updateBands(eq: settings.inputEQ, at: time)
         }
         if hop != nil {
-            bus.publish(audio: SignalSample(features, at: time))
+            bus.publish(audio: SignalSample(settings.scaled(features), at: time))
         }
     }
 
@@ -259,6 +287,8 @@ private final class FeatureAnalyzer {
 
     private func publish(_ kind: SignalEvent.Kind, velocity: Float?, at time: SignalTime) {
         guard let velocity else { return }
-        bus.publish(event: SignalSample(SignalEvent(kind, strength: velocity), at: time))
+        // Events still fire (tempo tracking needs every kick); only their strength follows sensitivity.
+        bus.publish(event: SignalSample(SignalEvent(kind, strength: min(1, velocity * sensitivity)), at: time))
     }
+
 }

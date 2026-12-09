@@ -46,3 +46,18 @@ import Testing
     capture.stop()
     #expect(capture.status == .stopped)
 }
+
+@Test func sensitivityScalesWhatTheVisualsSee() {
+    var features = AudioFeatures()
+    features.kick = 0.9
+    features.rms = 0.6
+    features.hatsAir = 0.4
+    features.isSilent = false
+    let off = AudioAnalysisSettings(sensitivity: 0).scaled(features)
+    #expect(off.kick == 0 && off.rms == 0 && off.hatsAir == 0)
+    let quarter = AudioAnalysisSettings(sensitivity: 0.25).scaled(features)
+    #expect(abs(quarter.kick - 0.225) < 0.0001)
+    #expect(AudioAnalysisSettings().scaled(features) == features)
+    #expect(AudioAnalysisSettings(sensitivity: 2).scaled(features).kick == 1, "clamped to 1")
+    #expect(AudioAnalysisSettings(sensitivity: 9).sensitivity == 2)
+}

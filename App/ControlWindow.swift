@@ -684,12 +684,26 @@ private struct InputPanel: View {
         })) {
             ForEach(session.availableAudio, id: \.id) { Text($0.name).tag($0.id) }
         }
-        LabeledContent("Gain") {
-            Slider(value: Binding(get: { session.settings.gain }, set: {
-                session.settings.gain = $0
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text("Sensitivity")
+                Spacer()
+                Text("\(Int((min(2, session.settings.gain) * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { min(2, max(0, session.settings.gain)) }, set: { value in
+                // Sticks to 100% (the normal adaptive range) and to either end.
+                let snapped = [Float(1), 0, 2].first { abs($0 - value) < 0.08 } ?? value
+                session.settings.gain = snapped
                 session.configureAudio()
-            }), in: 0.25...4)
+            }), in: 0...2)
+            HStack {
+                Text("No reaction")
+                Spacer()
+                Text("Very reactive")
+            }
+            .font(.caption2).foregroundStyle(.secondary)
         }
+        .help("How hard the visuals react to the sound. Levels adapt to the input, so turn this down if quiet speakers still make everything max out.")
         Toggle("Auto gain", isOn: Binding(get: { session.settings.autoGain }, set: {
             session.settings.autoGain = $0
             session.configureAudio()
