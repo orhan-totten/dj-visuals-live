@@ -237,7 +237,7 @@ float4 ooCanvasEffect(float2 uv, float4 dry, texture2d<float> image, texture2d_a
                                      ooLuma(ooImage(uv + float2(0, delta.y), image, u).rgb) - center);
             float contour = cos(center * 60 - t * 2 - kick * 2);
             float4 color = ooImage(uv + gradient.yx * float2(-1, 1) * drive * 0.062, image, u);
-            color.rgb += u.palette[3].rgb * smoothstep(0.6, 1.0, contour) * min(length(gradient) * 4, 0.33);
+            color.rgb += u.palette[3].rgb * smoothstep(0.6, 1.0, contour) * (0.08 + min(length(gradient) * 4, 0.33));
             return color;
         }
         case 13: return ooMosh(uv, t, history, image, u);
@@ -459,9 +459,12 @@ fragment float4 ooDeckSplit(OOAssetRaster in [[stage_in]], constant OOMedia &u [
     float kick = u.kick * u.amount;
     float2 uv = (in.uv - 0.5) * (1 - kick * 0.16) + 0.5;
     // A single loaded deck holds the screen as the empty side becomes audible.
-    if (u.hasSecondary == 0 && u.hasSource != 0) return ooImage(uv, deckA, u);
-    if (u.hasSource == 0 && u.hasSecondary != 0) return ooImage(uv, deckB, u, true);
-    return mix(ooImage(uv, deckA, u), ooImage(uv, deckB, u, true), u.deckMix);
+    float punch = 1 + kick * 0.18;
+    if (u.hasSecondary == 0 && u.hasSource != 0) { float4 c = ooImage(uv, deckA, u); return float4(c.rgb * punch, c.a); }
+    if (u.hasSource == 0 && u.hasSecondary != 0) { float4 c = ooImage(uv, deckB, u, true); return float4(c.rgb * punch, c.a); }
+    float4 mixed = mix(ooImage(uv, deckA, u), ooImage(uv, deckB, u, true), u.deckMix);
+    // Kick punch: brightness lift as well as zoom, so flat media still visibly hits.
+    return float4(mixed.rgb * (1 + kick * 0.18), mixed.a);
 }
 """
 

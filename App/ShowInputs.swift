@@ -202,7 +202,7 @@ final class MIDIInput {
             let device = Int32(truncatingIfNeeded: UInt(bitPattern: sender))
             var batch = Batch(device: device)
             withUnsafeMutablePointer(to: &batch) {
-                MIDIEventListForEachEvent(list, midiEventVisitor, $0)
+                MIDIEventListForEachEvent(list, MIDIInput.midiEventVisitor, $0)
             }
             for message in batch.messages { onMessage(message) }
         }

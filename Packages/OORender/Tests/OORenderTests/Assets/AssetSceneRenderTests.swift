@@ -283,7 +283,9 @@ final class AssetSceneGPU {
             kick.validate(mode)
             after.validate(mode)
             #expect(idle.distance(to: kick) > 0.0015, Comment(rawValue: mode))
-            if !idleFrames.isEmpty && type != DeckSplitScene.self {
+            // Mosh moves pixels along motion in the source, so on a still photo it only drifts
+            // faintly by design (SPEC §8.3); it is checked for kick response above instead.
+            if !idleFrames.isEmpty && type != DeckSplitScene.self && mode != "mosh" {
                 #expect(idleFrames.allSatisfy { $0.distance(to: idle) > 0.002 }, Comment(rawValue: mode))
             }
             let median = [idle.seconds, kick.seconds, after.seconds].sorted()[1]

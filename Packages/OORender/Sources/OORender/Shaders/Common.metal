@@ -3,7 +3,7 @@ using namespace metal;
 
 constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);
 constexpr sampler nearestSampler(coord::normalized, filter::nearest, address::clamp_to_edge);
-constexpr float pi = 3.14159265359;
+constant float pi = 3.14159265359;
 
 float luminance(float3 rgb) {
     return dot(rgb, float3(0.2126, 0.7152, 0.0722));

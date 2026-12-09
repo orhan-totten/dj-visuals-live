@@ -106,18 +106,19 @@ final class ShowSession: @preconcurrency ControlRouter {
                 return fallback
             }
         }
-        settings = load(ShowSettings(), "Settings.json")
+        let loadedSettings = load(ShowSettings(), "Settings.json")
+        settings = loadedSettings
         let previous = load(WorkingShow(look: ShowCatalog.factory[0].look), "WorkingShow.json")
-        if previous.isCleanShutdown {
-            working = previous
-        } else {
-            working = WorkingShow(look: ShowCatalog.factory[0].look)
+        let startingShow = previous.isCleanShutdown ? previous : WorkingShow(look: ShowCatalog.factory[0].look)
+        working = startingShow
+        if !previous.isCleanShutdown {
             if FileManager.default.fileExists(atPath: store.root.appending(path: "WorkingShow.json").path()) {
                 initialRestore = previous
             }
         }
         banks = load(ShowCatalog.defaultBanks, "Banks.json")
-        media = load([StoredAsset](), "Library.json")
+        let loadedMedia = load([StoredAsset](), "Library.json")
+        media = loadedMedia
         bindings = load([MIDIBinding](), "MIDI/Default.json")
         controller = load(LearnedController(), "Controllers/Learned.json")
         do { userPresets = try store.presets() }
@@ -126,12 +127,12 @@ final class ShowSession: @preconcurrency ControlRouter {
             loadingProblems.append("Presets · \(error.localizedDescription)")
         }
         problems = loadingProblems
-        assetLibrary = AppAssetLibrary(store: store, initial: media)
+        assetLibrary = AppAssetLibrary(store: store, initial: loadedMedia)
         let fallbackClock = SimulatorClock()
         tempo = tempoClock ?? fallbackClock
         simulator = SimulatorInput(signals: signals, clock: fallbackClock)
         recorder = MovieRecorder(device: device)
-        exchange = RenderExchange(state: RenderState(preview: working.preview, program: working.program, policy: settings.flashPolicy))
+        exchange = RenderExchange(state: RenderState(preview: startingShow.preview, program: startingShow.program, policy: loadedSettings.flashPolicy))
         renderer = ShowRenderer(device: device, blitter: blitter, exchange: exchange, signals: signals, recorder: recorder)
         midi = MIDIInput(onMessage: { @Sendable [weak self] message in
             Task { @MainActor in self?.receiveMIDI(message) }

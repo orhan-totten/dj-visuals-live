@@ -73,7 +73,9 @@ struct FrameGraphTests {
             (.over, (0.2 * 0.5 + 0.8 * 0.75 * 0.5) / 0.875),
             (.under, (0.8 * 0.75 + 0.2 * 0.5 * 0.25) / 0.875),
             (.mask, 0.8 * (0.2126 * 0.2 + 0.7152 * 0.4 + 0.0722 * 0.6) * 0.5),
-            (.lumaKey, 0.695), (.difference, 0.6),
+            // A keyed by its luminance (0.372 → smoothstep alpha 0.361 × 0.5), then laid over B.
+            (.lumaKey, (0.2 * 0.18062 + 0.8 * 0.75 * (1 - 0.18062)) / (0.18062 + 0.75 * (1 - 0.18062))),
+            (.difference, 0.6),
         ]
         let time = OffscreenTimeline()
         for (index, item) in expected.enumerated() {

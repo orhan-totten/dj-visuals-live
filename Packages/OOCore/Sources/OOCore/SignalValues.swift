@@ -4,7 +4,7 @@ public enum OOLog {
     public static let subsystem = "com.onone.visuals"
 }
 
-public struct SignalTime: Codable, Comparable, Sendable {
+public struct SignalTime: Codable, Comparable, Sendable, BitwiseCopyable {
     public let nanoseconds: UInt64
 
     public init(nanoseconds: UInt64) { self.nanoseconds = nanoseconds }
