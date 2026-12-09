@@ -14,6 +14,7 @@ mkdir -p "$WT_ROOT" "$LOGS"
 CODEX_FLAGS=(
   -s workspace-write
   -c sandbox_workspace_write.network_access=true
+  -c approval_policy=\"never\"
   --add-dir "$REPO/.git"
   --add-dir "$HOME/Library/Caches/org.swift.swiftpm"
   --add-dir "$HOME/Library/Developer/Xcode/DerivedData"

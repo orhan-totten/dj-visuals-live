@@ -41,6 +41,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.onone.visuals
         PRODUCT_NAME: OnOneVisuals
         ENABLE_HARDENED_RUNTIME: YES
+        # Ad-hoc signing + hardened runtime rejects Xcode's separately signed debug dylib.
+        ENABLE_DEBUG_DYLIB: NO
         OTHER_CODE_SIGN_FLAGS: --options runtime
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: App/Info.plist

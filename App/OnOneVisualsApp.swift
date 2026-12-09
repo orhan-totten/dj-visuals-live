@@ -39,7 +39,8 @@ private final class PulseSession {
         let pulse = PulseSimulator()
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "com.onone.visuals.simulator"))
         timer.schedule(deadline: .now(), repeating: .milliseconds(4), leeway: .milliseconds(1))
-        timer.setEventHandler { signals.publish(audio: pulse.sample(at: .now)) }
+        // Runs on the simulator queue, so it must not inherit the main actor's isolation.
+        timer.setEventHandler { @Sendable in signals.publish(audio: pulse.sample(at: .now)) }
         timer.resume()
         self.timer = timer
     }
