@@ -56,3 +56,17 @@
 - Use 1440 × 900 as the default control size and keep all regions available at 1280 × 800. The single-display default is a corner output window. Saved outputs are keyed by stable display UUID and reconnect with their prior assignment and settings.
 - Program monitoring and Syphon consume completed Metal textures. The local Syphon transport is vendored from the upstream Metal-capable revision under its licence. Fixed resolutions refer to emitted frame size. Display presentation fits that raster to the display without stretching it a second time.
 - Start recorder timing with the first submitted video frame. Use a center crop and retain exact, even-sized aspect dimensions. Captured PCM enters separately with a monotonic timestamp so the audio workstream can supply the same capture stream without file I/O on its callback.
+
+## Flash limiter intervenes by dimming, judged on regions (integration, 2026-12-09)
+
+The first limiter froze the whole output on the previous frame whenever 4% of 32×18 tiles changed
+luminance by 4.5%, compared against an anchor that never followed motion. Ordinary motion and kick
+pulses tripped it constantly, so Program updated only about three times a second, and users turned it off.
+Now:
+- A luminance transition is a same-direction change of ≥10% (Strict) / ≥20% (Standard) relative luminance,
+  averaged over 8×6 regions, covering ≥10% / ≥25% of the frame. The anchor follows gradual change (τ = 0.2 s).
+- Budget per sliding second follows WCAG 2.3.1 (3 flashes = 6 transitions): Strict 5, Standard 6.
+  Saturated-red transitions are held to 3 / 4 per second at tile level.
+- Over budget, each tile's luminance is scaled back toward its anchor, so motion continues. Only red-flash
+  tiles hold the previous output.
+- Turning the limiter off asks for confirmation, and each launch reminds the user while it stays off (§15).

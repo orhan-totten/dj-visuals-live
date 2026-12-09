@@ -51,6 +51,15 @@ struct ControlWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             session.autosave(cleanShutdown: true)
         }
+        .alert("The flash limiter is off", isPresented: $session.limiterReminder) {
+            Button("Turn it back on (Strict)") {
+                session.settings.flashPolicy = .strict
+                session.publishShow()
+            }
+            Button("Keep it off", role: .cancel) {}
+        } message: {
+            Text("Output is not protected against fast flashes. Turn it back on before a public show.")
+        }
         .alert("Restore the last show?", isPresented: $session.restorePrompt) {
             Button("Restore") { session.recover(true) }
             Button("Start fresh", role: .cancel) { session.recover(false) }
@@ -553,6 +562,7 @@ private struct BandMeters: View {
 
 private struct OutputPanel: View {
     @Bindable var session: ShowSession
+    @State private var confirmingOff = false
 
     var body: some View {
         Text("Outputs").font(.headline)
@@ -567,12 +577,25 @@ private struct OutputPanel: View {
         Button("Toggle output (O)") { session.toggleOutput() }
         Divider()
         Text("Safety").font(.headline)
-        Picker("Flash limiter", selection: $session.settings.flashPolicy) {
+        Picker("Flash limiter", selection: Binding(get: { session.settings.flashPolicy }, set: { policy in
+            if policy == .off { confirmingOff = true } else {
+                session.settings.flashPolicy = policy
+                session.publishShow()
+            }
+        })) {
             Text("Strict").tag(FlashPolicy.strict)
             Text("Standard").tag(FlashPolicy.standard)
             Text("Off").tag(FlashPolicy.off)
         }
-        .onChange(of: session.settings.flashPolicy) { session.publishShow() }
+        .confirmationDialog("Turn the flash limiter off?", isPresented: $confirmingOff) {
+            Button("Turn off — I accept responsibility", role: .destructive) {
+                session.settings.flashPolicy = .off
+                session.publishShow()
+            }
+        } message: {
+            Text("Fast full-screen flashes can trigger seizures in people with photosensitive epilepsy. "
+                 + "Standard allows up to 3 flashes a second; Strict is safer for public venues.")
+        }
         LabeledContent("Take morph \(String(format: "%.1f", session.settings.morphSeconds)) s") {
             Slider(value: $session.settings.morphSeconds, in: 0...8)
         }

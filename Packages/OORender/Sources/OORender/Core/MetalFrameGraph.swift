@@ -59,7 +59,7 @@ public final class MetalFrameGraph: FrameGraph {
         gain = try buffer(MemoryLayout<Float>.stride, "Exposure gain")
         gain.contents().storeBytes(of: Float(1), as: Float.self)
         tiles = try buffer(32 * 18 * 32, "Flash measurement tiles")
-        flashState = try buffer(5 * MemoryLayout<Float>.stride, "Flash limiter state")
+        flashState = try buffer(16 * MemoryLayout<Float>.stride, "Flash limiter state")
         flashState.contents().storeBytes(of: Float(-1), as: Float.self)
     }
 
@@ -421,6 +421,7 @@ public final class MetalFrameGraph: FrameGraph {
         }
         try compute(pipelines.flashApply, into: commandBuffer, textures: [image, outputFront ?? image, result]) { [self] in
             $0.setBuffer(flashState, offset: 0, index: 0)
+            $0.setBuffer(tiles, offset: 0, index: 1)
         }
         return result
     }

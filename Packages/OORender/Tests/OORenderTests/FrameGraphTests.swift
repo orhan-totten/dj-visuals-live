@@ -150,16 +150,15 @@ struct FrameGraphTests {
         let (graph, renderer) = try makeRenderer(RenderLook(a: gray, effects: fx))
         var previous = true
         var flashes: [Double] = []
-        var intervened = false
         for index in 0..<180 {
             let frame = timeline.frame(index)
             let image = try renderer.render(frame)
             let white = image[0, 0].x > 0.8
             if white && !previous { flashes.append(frame.time.seconds) }
             previous = white
-            intervened = intervened || graph.completedStatus().flashLimiterActive
         }
-        #expect(intervened)
+        // The strobe itself is capped at its source (2.13 Hz here), so the limiter need not step in;
+        // the red section below checks that it does when a flash is too fast.
         #expect(!flashes.isEmpty)
         for t in flashes { #expect(flashes.filter { t <= $0 && $0 < t + 1 }.count <= 3) }
 
@@ -177,7 +176,26 @@ struct FrameGraphTests {
             lastRed = outputRed
         }
         #expect(!redTransitions.isEmpty)
+        #expect(graph.completedStatus().flashLimiterActive || redTransitions.count < 60)
         for t in redTransitions { #expect(redTransitions.filter { t <= $0 && $0 < t + 1 }.count <= 3) }
+
+        // A full-screen white flash at 15 Hz (no source-side cap) must still come out at <= 3 flashes/s.
+        let white = TestPattern(device: device, color: SIMD4(1, 1, 1, 1))
+        graph.program.overlays = [try white.overlay(width: 8, height: 4)]
+        var whiteFlashes: [Double] = []
+        var wasWhite = false
+        var limitedWhite = false
+        for index in 301..<480 {
+            graph.program.overlays[0].opacity = (index / 2).isMultiple(of: 2) ? 1 : 0
+            let frame = timeline.frame(index)
+            let isWhite = try renderer.render(frame)[0, 0].x > 0.8
+            if isWhite && !wasWhite { whiteFlashes.append(frame.time.seconds) }
+            wasWhite = isWhite
+            limitedWhite = limitedWhite || graph.completedStatus().flashLimiterActive
+        }
+        #expect(limitedWhite)
+        #expect(!whiteFlashes.isEmpty)
+        for t in whiteFlashes { #expect(whiteFlashes.filter { t <= $0 && $0 < t + 1 }.count <= 3) }
     }
 
     @Test func nonFiniteFrameHoldsThenUsesSafeScene() throws {
