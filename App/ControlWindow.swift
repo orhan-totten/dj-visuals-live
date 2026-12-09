@@ -483,14 +483,8 @@ private struct Inspector: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("", selection: $tab) {
-                ForEach(["Tune", "FX", "Look", "Auto", "Input", "Output"], id: \.self) { Text($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(maxWidth: .infinity)
-            .padding(8)
+            TabStrip(tabs: ["Tune", "FX", "Look", "Auto", "Input", "Output"], selection: $tab)
+                .padding(8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     switch tab {
@@ -829,7 +823,8 @@ private struct ParamSlider: View {
                 .help("Make this react to the music")
                 .popover(isPresented: $editingMod) { ModEditor(session: session, param: param).frame(width: 340) }
             }
-            Slider(value: Binding(get: { session.parameter(param) }, set: { session.setParameter(param.id, value: $0) }),
+            Slider(value: Binding(get: { session.parameter(param) },
+                                  set: { session.setParameter(param.id, value: Self.snapped($0, for: param)) }),
                    in: param.min...max(param.min + 0.0001, param.max))
                 .controlSize(compact ? .small : .regular)
             if !compact {
@@ -872,6 +867,18 @@ private struct ResetHeader: View {
                     .help("Put every setting here back to default and stop them reacting to the music")
             }
         }
+    }
+}
+
+extension ParamSlider {
+    /// Within 4% of the range, the value sticks to the default (zero for effects) or to either end,
+    /// so "off" is easy to hit with a mouse or trackpad.
+    static func snapped(_ value: Float, for param: Param) -> Float {
+        let range = param.max - param.min
+        guard range > 0 else { return value }
+        let zone = range * 0.04
+        for target in [param.default, param.min, param.max] where abs(value - target) < zone { return target }
+        return value
     }
 }
 
@@ -1199,5 +1206,32 @@ private struct DeckMeters: View {
             .frame(width: 14)
             Text(name).font(.caption2.bold()).foregroundStyle(isLive ? .green : .secondary)
         }
+    }
+}
+
+/// Equal-width tabs that always fit their column (a segmented Picker grows to its own ideal width).
+private struct TabStrip: View {
+    let tabs: [String]
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(tabs, id: \.self) { tab in
+                Button { selection = tab } label: {
+                    Text(tab)
+                        .font(.callout)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(selection == tab ? Color.white : Color.primary)
+                .background(RoundedRectangle(cornerRadius: 5).fill(selection == tab ? Color.accentColor : .clear))
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7).fill(.quaternary))
+        .frame(maxWidth: .infinity)
     }
 }
