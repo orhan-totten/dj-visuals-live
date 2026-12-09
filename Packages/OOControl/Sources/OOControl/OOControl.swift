@@ -1,6 +1,6 @@
 import OOCore
 
-public enum ActionPhase: Sendable {
+public enum ActionPhase: Equatable, Sendable {
     case triggered, pressed, released
 }
 
