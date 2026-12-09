@@ -91,3 +91,6 @@ MIDI addresses come from the published Mixxx mapping (Denon-MC7000.midi.xml): mi
 
 ## Custom 3D models
 Models import through Model I/O (USDZ, USD/USDA/USDC, OBJ, STL, PLY, Alembic), so no third-party parser is needed; glTF/GLB is not read by Model I/O and users convert it to USDZ first. Import flattens every mesh in the file with its transforms into one triangle list, capped at 400k triangles to keep shatter/dust/voxel real time, and draws a flat-shaded Core Graphics thumbnail so import needs no GPU. A look stores the model in `scene.assets["model"]`; the session builds the GPU `ObjectMesh` on a background task and hands it to the renderer in `RenderState.meshes`, and `LookGraph` passes it to the existing Object scene, which falls back to its built-in shape until the mesh is ready. Materials and textures are not used: the Object scene colours the model from the look's palette so it matches the show.
+
+## Render frame rate
+The render loop used to follow the fastest display (120 Hz on ProMotion), which drains a laptop battery. It now defaults to 30 fps, with 24, 60 and "Match display" in Settings → Outputs. The rate is capped at the display's maximum, and adaptive resolution only steps down when the loop falls below 90% of the chosen rate. Media playback and recording use timestamps, so they keep correct speed at any rate.

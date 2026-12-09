@@ -847,6 +847,14 @@ private struct OutputPanel: View {
             }
         }
         Button("Toggle output (O)") { session.toggleOutput() }
+        Picker("Frame rate", selection: Binding(get: { session.settings.frameRate },
+                                                set: { session.setFrameRate($0) })) {
+            ForEach(ShowSettings.frameRates, id: \.self) { rate in
+                Text(rate == 0 ? "Match display" : "\(rate) fps").tag(rate)
+            }
+        }
+        Text("30 fps saves battery and looks smooth for most shows. Match display runs at up to 120 fps on ProMotion screens.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Divider()
         Text("Safety").font(.headline)
         Picker("Flash limiter", selection: Binding(get: { session.settings.flashPolicy }, set: { policy in

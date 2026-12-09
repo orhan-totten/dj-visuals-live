@@ -165,7 +165,8 @@ final class ShowSession: @preconcurrency ControlRouter {
         simulator = SimulatorInput(signals: signals, clock: fallbackClock)
         recorder = MovieRecorder(device: device)
         exchange = RenderExchange(state: RenderState(preview: startingShow.preview, program: startingShow.program, policy: loadedSettings.flashPolicy))
-        renderer = ShowRenderer(device: device, blitter: blitter, exchange: exchange, signals: signals, recorder: recorder)
+        renderer = ShowRenderer(device: device, blitter: blitter, exchange: exchange, signals: signals, recorder: recorder,
+                                    frameRate: loadedSettings.frameRate)
         midi = MIDIInput(onMessage: { @Sendable [weak self] message in
             Task { @MainActor in self?.receiveMIDI(message) }
         }, onDevicesChanged: { @Sendable [weak self] in
@@ -472,7 +473,8 @@ final class ShowSession: @preconcurrency ControlRouter {
            now.seconds - lastRestart.seconds > 2 {
             lastRestart = now
             renderer?.stop()
-            renderer = ShowRenderer(device: device, blitter: blitter, exchange: exchange, signals: signals, recorder: recorder)
+            renderer = ShowRenderer(device: device, blitter: blitter, exchange: exchange, signals: signals, recorder: recorder,
+                                    frameRate: settings.frameRate)
             report("Restarted the render worker after a stall. Outputs kept the last completed frame.")
         }
         if now.seconds - lastMetadata.seconds >= 1 {
@@ -1258,6 +1260,12 @@ extension ShowSession {
             activeOutputs.removeAll()
         }
         reconcileOutputs()
+    }
+
+    func setFrameRate(_ rate: Int) {
+        settings.frameRate = rate
+        renderer?.setFrameRate(rate)
+        autosave()
     }
 
     func setOutput(_ enabled: Bool, id: String) {

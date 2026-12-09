@@ -40,6 +40,9 @@ struct ShowSettings: Codable, Equatable, Sendable {
     /// "auto" (match the connected device), "learned" (crossfader/faders learned by hand) or a profile ID.
     var controllerProfile = "auto"
     var autoPilot = AutoPilotSettings()
+    /// Render rate in frames per second; 0 matches the display. 30 saves battery.
+    var frameRate = 30
+    static let frameRates = [24, 30, 60, 0]
 }
 
 struct AutoPilotSettings: Codable, Equatable, Sendable {
@@ -182,5 +185,7 @@ extension ShowSettings {
         programChangeChannel = min(16, max(1, try values.decodeIfPresent(Int.self, forKey: .programChangeChannel) ?? programChangeChannel))
         controllerProfile = try values.decodeIfPresent(String.self, forKey: .controllerProfile) ?? controllerProfile
         autoPilot = (try? values.decodeIfPresent(AutoPilotSettings.self, forKey: .autoPilot)) ?? autoPilot
+        frameRate = try values.decodeIfPresent(Int.self, forKey: .frameRate)
+            .flatMap { Self.frameRates.contains($0) ? $0 : nil } ?? frameRate
     }
 }

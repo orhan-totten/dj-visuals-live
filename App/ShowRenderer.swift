@@ -117,8 +117,11 @@ final class ShowRenderer: @unchecked Sendable {
     private var lastFlash: SignalTime?
     private var syphonFailures: Set<String> = []
 
+    /// Frames per second the timer runs at; read and written only on `worker`.
+    private var targetRate = 30
+
     init?(device: any MTLDevice, blitter: OutputBlitter, exchange: RenderExchange, signals: SignalBus,
-          recorder: MovieRecorder) {
+          recorder: MovieRecorder, frameRate: Int = 30) {
         guard let queue = device.makeCommandQueue(),
               let pipelines = try? RenderPipelines(device: device),
               let programGraph = try? LookGraph(device: device, pipelines: pipelines),
@@ -142,12 +145,27 @@ final class ShowRenderer: @unchecked Sendable {
         auxiliaryPool = OutputTexturePool(device: device, capacity: 9)
         previewOverlayPool = OutputTexturePool(device: device, capacity: 6)
         timer = DispatchSource.makeTimerSource(queue: worker)
-        // Match the fastest attached display (120 Hz on ProMotion) so every refresh gets a new frame;
-        // a 60 Hz timer drifting against a 120 Hz display shows uneven frame pacing.
-        let rate = min(120, max(60, NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60))
-        timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / rate), leeway: .microseconds(500))
+        targetRate = Self.rate(for: frameRate)
+        timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / targetRate), leeway: .microseconds(500))
         timer.setEventHandler { @Sendable [weak self] in autoreleasepool { self?.render() } }
         timer.resume()
+    }
+
+    /// `requested` is frames per second, or 0 to match the fastest attached display (120 Hz on ProMotion).
+    /// Rates that divide the display's refresh (30 or 60 on a 60/120 Hz screen) keep pacing even.
+    static func rate(for requested: Int) -> Int {
+        let display = min(120, max(60, NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60))
+        return requested <= 0 ? display : min(display, max(15, requested))
+    }
+
+    /// Changes the render rate between frames.
+    func setFrameRate(_ requested: Int) {
+        let rate = Self.rate(for: requested)
+        worker.async { [self] in
+            guard rate != targetRate else { return }
+            targetRate = rate
+            timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / rate), leeway: .microseconds(500))
+        }
     }
 
     func stop() {
@@ -431,7 +449,7 @@ final class ShowRenderer: @unchecked Sendable {
                 health.framesPerSecond = Int((Double(frames) / elapsed).rounded())
                 health.gpuPercent = min(100, Int(gpu / elapsed * 100))
                 health.dropped += missed
-                if health.framesPerSecond < 54 {
+                if health.framesPerSecond < targetRate * 9 / 10 {
                     if time.seconds - lastReduction.seconds >= 2 {
                         scale = max(0.5, scale - 0.15)
                         lastReduction = time
