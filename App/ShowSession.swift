@@ -6,6 +6,7 @@ import Metal
 import Observation
 import OOAudio
 import OOControl
+import OOAssets
 import OOCore
 import OOOutput
 import OOSerato
@@ -60,7 +61,7 @@ final class ShowSession: @preconcurrency ControlRouter {
     var lockedParameters: Set<ParamID> = []
     var lockAssets = false
 
-    @ObservationIgnored private let assetLibrary: AppAssetLibrary
+    @ObservationIgnored private let assetLibrary: AppAssetLibrary?
     @ObservationIgnored private let audioCapture: (any AudioCapture)?
     /// Real-time analysis of captured PCM; nil when a test injects its own capture.
     @ObservationIgnored private var analysis: LiveAudioAnalysis?
@@ -82,6 +83,7 @@ final class ShowSession: @preconcurrency ControlRouter {
     @ObservationIgnored private var drawableSizes: [String: CGSize] = [:]
     @ObservationIgnored private var textures: [AssetID: OutputFrame] = [:]
     @ObservationIgnored private var loadingAssets: Set<AssetID> = []
+    @ObservationIgnored private var players: [AssetID: MediaTexturePlayer] = [:]
     @ObservationIgnored private var layoutKey = ""
     @ObservationIgnored private var initialRestore: WorkingShow?
     @ObservationIgnored private var undo: [Look] = []
@@ -127,8 +129,12 @@ final class ShowSession: @preconcurrency ControlRouter {
             }
         }
         banks = load(ShowCatalog.defaultBanks, "Banks.json")
-        let loadedMedia = load([StoredAsset](), "Library.json")
-        media = loadedMedia
+        let library: AppAssetLibrary?
+        do { library = try AppAssetLibrary(store: store) } catch {
+            library = nil
+            loadingProblems.append("Media library · \(error.localizedDescription)")
+        }
+        media = library?.all ?? []
         bindings = load([MIDIBinding](), "MIDI/Default.json")
         controller = load(LearnedController(), "Controllers/Learned.json")
         do { userPresets = try store.presets() }
@@ -137,7 +143,7 @@ final class ShowSession: @preconcurrency ControlRouter {
             loadingProblems.append("Presets · \(error.localizedDescription)")
         }
         problems = loadingProblems
-        assetLibrary = AppAssetLibrary(store: store, initial: loadedMedia)
+        assetLibrary = library
         let fallbackClock = SimulatorClock()
         liveTempo = tempoClock ?? LiveTempoClock()
         simulatorClock = fallbackClock
@@ -175,6 +181,13 @@ final class ShowSession: @preconcurrency ControlRouter {
         refreshInputs()
         configureAudio()
         publishShow()
+        Task { [weak self] in
+            guard let library = self?.assetLibrary else { return }
+            let count = await library.migrateLegacy()
+            guard count > 0, let self else { return }
+            media = library.all
+            notice = "Moved \(count) media files into the new library"
+        }
     }
 
     private func receiveSerato(_ event: SignalSample<SeratoEvent>) {
@@ -413,14 +426,17 @@ final class ShowSession: @preconcurrency ControlRouter {
         }
     }
 
+    func thumbnail(for asset: StoredAsset) -> URL? { assetLibrary?.thumbnail(for: asset) }
+
     func importFiles(_ urls: [URL], useImmediately: Bool = true) {
         Task {
             for url in urls {
                 do {
+                    guard let assetLibrary else { throw ShowStoreError.invalidMedia }
                     let record = try await assetLibrary.importAsset(at: url)
                     media = assetLibrary.all
                     if useImmediately, let asset = media.first(where: { $0.id == record.id }),
-                       record.kind == .image || record.kind == .video {
+                       record.dropDestination != nil {
                         useAsset(asset)
                     }
                     notice = "Imported \(record.name)"
@@ -439,7 +455,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         }
         let state = RenderState(preview: working.preview, program: working.program, cues: cues,
                                 policy: settings.flashPolicy, takeAt: takeAt, takeSeconds: settings.morphSeconds,
-                                assets: textures, outputs: targets, recording: recording,
+                                assets: textures, players: players, outputs: targets, recording: recording,
                                 recordingOutput: recordingOutput)
         exchange.state.withLock { $0 = state }
         let looks = [working.preview, working.program]
@@ -447,12 +463,16 @@ final class ShowSession: @preconcurrency ControlRouter {
             var ids = Set(look.scene.assets.values)
             if let layer = look.layer { ids.formUnion(layer.scene.assets.values) }
             ids.formUnion(look.overlays.compactMap(\.assetID))
-            for id in ids where textures[id] == nil && !loadingAssets.contains(id) {
-                guard let asset = media.first(where: { $0.id == id }), asset.record.kind == .image else { continue }
+            for id in ids where textures[id] == nil && players[id] == nil && !loadingAssets.contains(id) {
+                guard let assetLibrary, let asset = media.first(where: { $0.id == id }),
+                      asset.record.kind == .image || asset.isMoving else { continue }
                 loadingAssets.insert(id)
                 Task {
                     do {
-                        if let texture = try await assetLibrary.texture(for: asset, device: device) {
+                        if let player = try await assetLibrary.player(for: asset, device: device) {
+                            players[id] = player
+                            publishShow()
+                        } else if let texture = try await assetLibrary.texture(for: asset, device: device) {
                             textures[id] = texture
                             publishShow()
                         }
@@ -672,6 +692,12 @@ extension ShowSession {
         serato?.consumeControllerMessage(original.bytes, at: .now)
         guard let message = decodeNRPN(original) else { return }
         if controllerLearning, message.address.kind == .cc { pendingControllerMessage = message }
+        if message.address.kind == .cc {
+            let address = message.address
+            exchange.controllers.withLock {
+                $0["midi.\(address.channel).\(address.number).\(address.device)"] = min(1, Float(message.value) / 127)
+            }
+        }
         updateLearnedController(with: message)
         if let target = pendingLearn {
             let valid: Bool

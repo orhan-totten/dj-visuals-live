@@ -62,12 +62,16 @@ struct WorkingShow: Codable, Equatable, Sendable {
     }
 }
 
-struct StoredAsset: Codable, Equatable, Identifiable, Sendable {
+struct StoredAsset: Equatable, Identifiable, Sendable {
     let record: AssetRecord
-    let fileExtension: String
-    let hasAlpha: Bool
     var id: AssetID { record.id }
-    var filename: String { "\(id).\(fileExtension)" }
+    var hasAlpha: Bool { record.metadata?.hasAlpha == true }
+    /// Video, image sequences and multi-frame images (GIF) play through a decoder.
+    var isMoving: Bool {
+        record.kind == .video || record.kind == .imageSequence || (record.metadata?.frameCount ?? 1) > 1
+    }
+
+    init(_ record: AssetRecord) { self.record = record }
 }
 
 enum ShowStoreError: LocalizedError {

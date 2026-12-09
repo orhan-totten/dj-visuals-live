@@ -1,0 +1,804 @@
+import AppKit
+import OOAssets
+import OOControl
+import OOCore
+import OOOutput
+import OOSerato
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The control window (SPEC §12): library on the left, Preview/Program with macros, pads and
+/// show events in the middle, the inspector on the right and the status bar along the bottom.
+struct ControlWindow: View {
+    @Bindable var session: ShowSession
+    @State private var keyboard = KeyboardMap()
+    @State private var keyMonitor: Any?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                if !session.performance {
+                    LibraryColumn(session: session)
+                        .frame(width: 250)
+                    Divider()
+                }
+                CenterColumn(session: session)
+                if session.inspectorVisible && !session.performance {
+                    Divider()
+                    Inspector(session: session)
+                        .frame(width: 310)
+                }
+            }
+            Divider()
+            StatusBar(session: session)
+        }
+        .frame(minWidth: 1280, minHeight: 800)
+        .preferredColorScheme(.dark)
+        .background(WindowReader { session.start(controlWindow: $0) })
+        .overlay(alignment: .top) { NoticeBanner(session: session) }
+        .task {
+            // The session polls signals, health and inputs; 30 Hz is plenty for the UI.
+            while !Task.isCancelled {
+                session.refresh()
+                try? await Task.sleep(for: .milliseconds(33))
+            }
+        }
+        .onAppear(perform: installKeyMonitor)
+        .onDisappear {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            session.autosave(cleanShutdown: true)
+        }
+        .alert("Restore the last show?", isPresented: $session.restorePrompt) {
+            Button("Restore") { session.recover(true) }
+            Button("Start fresh", role: .cancel) { session.recover(false) }
+        } message: {
+            Text("On One Visuals did not shut down cleanly last time.")
+        }
+    }
+
+    /// Routes keys through OOControl's keymap unless a text field is being edited.
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
+            if event.window?.firstResponder is NSTextView { return event }
+            guard event.window?.identifier?.rawValue.hasPrefix("control") == true || event.window?.isKeyWindow == true,
+                  let key = Self.key(for: event) else { return event }
+            var modifiers: KeyModifiers = []
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if flags.contains(.shift) { modifiers.insert(.shift) }
+            if flags.contains(.command) { modifiers.insert(.command) }
+            if flags.contains(.option) { modifiers.insert(.option) }
+            if flags.contains(.control) { modifiers.insert(.control) }
+            // Leave other Command shortcuts (quit, close, copy) to AppKit.
+            if modifiers.contains(.command), modifiers != .command { return event }
+            guard let routed = keyboard.route(key, modifiers: modifiers, pressed: event.type == .keyDown,
+                                              isRepeat: event.isARepeat, at: .now),
+                  case .action(let action, let phase) = routed else { return event }
+            session.perform(action, phase: phase)
+            return nil
+        }
+    }
+
+    private static func key(for event: NSEvent) -> KeyboardMap.Key? {
+        switch event.keyCode {
+        case 123: return .left
+        case 124: return .right
+        case 48: return .tab
+        case 36, 76: return .enter
+        case 49: return .space
+        case 53: return .escape
+        default:
+            guard let character = event.charactersIgnoringModifiers?.first else { return nil }
+            return .character(character)
+        }
+    }
+}
+
+// MARK: - Library column
+
+private struct LibraryColumn: View {
+    @Bindable var session: ShowSession
+    @State private var tab = 0
+    @State private var importing = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) {
+                Text("Assets").tag(0)
+                Text("Scenes").tag(1)
+                Text("Presets").tag(2)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(8)
+            switch tab {
+            case 0: assets
+            case 1: scenes
+            default: presets
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .movie, .folder],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { session.importFiles(urls) }
+        }
+    }
+
+    private var assets: some View {
+        VStack(spacing: 6) {
+            Button { importing = true } label: { Label("Import media…", systemImage: "plus") }
+                .frame(maxWidth: .infinity)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], spacing: 6) {
+                    ForEach(session.media) { asset in
+                        AssetTile(session: session, asset: asset)
+                    }
+                }
+                .padding(.horizontal, 8)
+                if session.media.isEmpty {
+                    Text("Drop photos, logos, GIFs or videos here.\nThey become canvases, emblems and palettes.")
+                        .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+                }
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            session.importFiles(urls)
+            return true
+        }
+    }
+
+    private var scenes: some View {
+        List(ShowCatalog.scenes, id: \.id) { scene in
+            Button {
+                session.selectScene(scene)
+            } label: {
+                HStack {
+                    Text(scene.name)
+                    Spacer()
+                    Text(scene.category).font(.caption).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(scene.id == session.working.preview.scene.sceneID ? Color.accentColor.opacity(0.3) : nil)
+        }
+    }
+
+    private var presets: some View {
+        List(session.presets) { preset in
+            Button { session.load(preset) } label: {
+                HStack {
+                    Image(systemName: preset.isFavourite ? "star.fill" : "star").foregroundStyle(.yellow)
+                        .onTapGesture { session.favourite(preset) }
+                    Text(preset.name)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .draggable(preset.id.uuidString)
+            .listRowBackground(preset.id == session.working.selectedPreset ? Color.accentColor.opacity(0.3) : nil)
+        }
+    }
+}
+
+private struct AssetTile: View {
+    let session: ShowSession
+    let asset: StoredAsset
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ZStack {
+                Rectangle().fill(.black.opacity(0.4))
+                if let url = session.thumbnail(for: asset), let image = NSImage(contentsOf: url) {
+                    Image(nsImage: image).resizable().scaledToFit()
+                }
+                if asset.isMoving {
+                    Image(systemName: "play.circle.fill").foregroundStyle(.white.opacity(0.8))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(4)
+                }
+            }
+            .frame(height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            Text(asset.record.name).font(.caption2).lineLimit(1)
+        }
+        .onTapGesture { session.useAsset(asset) }
+        .contextMenu {
+            Button("Use as canvas") { session.useAsset(asset, asEmblem: false) }
+            Button("Use as emblem") { session.useAsset(asset, asEmblem: true) }
+        }
+        .help(asset.record.name)
+    }
+}
+
+// MARK: - Centre column
+
+private struct CenterColumn: View {
+    @Bindable var session: ShowSession
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Monitor(title: "PREVIEW", frames: session.exchange.preview, session: session)
+                VStack {
+                    Button { session.perform(.takePreview) } label: {
+                        Label("Take", systemImage: "arrow.right.circle.fill").labelStyle(.iconOnly).font(.title)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Take Preview to Program (Enter)")
+                    Toggle("Live", isOn: $session.settings.liveEdit).toggleStyle(.button).controlSize(.small)
+                        .help("Edits go straight to Program")
+                }
+                Monitor(title: "PROGRAM", frames: session.exchange.program, session: session, live: true)
+            }
+            .frame(maxHeight: .infinity)
+            MacroStrip(session: session)
+            HStack(alignment: .top, spacing: 12) {
+                PadGrid(session: session)
+                ShowEventsPanel(session: session)
+                    .frame(width: session.performance ? 320 : 230)
+            }
+        }
+        .padding(10)
+    }
+}
+
+private struct Monitor: View {
+    let title: String
+    let frames: OutputFrames
+    let session: ShowSession
+    var live = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.caption.bold()).foregroundStyle(live ? .red : .secondary)
+                if live, session.cues.blackout { Text("BLACKOUT").font(.caption.bold()).foregroundStyle(.orange) }
+                if live, session.health.limiterActive { Text("LIMITER").font(.caption.bold()).foregroundStyle(.yellow) }
+            }
+            FrameMonitor(device: session.device, frames: frames, blitter: session.blitter)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .background(.black)
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(live ? Color.red.opacity(0.7) : .gray.opacity(0.4)))
+        }
+    }
+}
+
+private struct FrameMonitor: NSViewRepresentable {
+    let device: any MTLDevice
+    let frames: OutputFrames
+    let blitter: OutputBlitter
+
+    func makeNSView(context: Context) -> FrameDisplayView {
+        FrameDisplayView(device: device, frames: frames, blitter: blitter, aspect: .fit)
+    }
+
+    func updateNSView(_ nsView: FrameDisplayView, context: Context) {}
+}
+
+private struct MacroStrip: View {
+    let session: ShowSession
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(ShowCatalog.macros, id: \.id) { param in
+                ParamSlider(session: session, param: param, compact: true)
+            }
+        }
+        .padding(8)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+private struct PadGrid: View {
+    @Bindable var session: ShowSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("PADS").font(.caption.bold()).foregroundStyle(.secondary)
+                Picker("Bank", selection: Binding(get: { session.bank }, set: { session.selectBank($0) })) {
+                    ForEach(0..<PresetBank.count, id: \.self) { Text("Bank \($0 + 1)").tag($0) }
+                }
+                .frame(width: 120)
+                Spacer()
+                Text("Drag a preset onto a pad").font(.caption2).foregroundStyle(.tertiary)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                ForEach(1...PresetBank.padsPerBank, id: \.self) { pad in
+                    let preset = session.preset(for: pad)
+                    Button { session.perform(.pad(pad)) } label: {
+                        VStack(spacing: 2) {
+                            Text("\(pad)").font(.caption2).foregroundStyle(.secondary)
+                            Text(preset?.name ?? "—").font(.callout).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: session.performance ? 64 : 40)
+                        .background(preset != nil && preset?.id == session.working.selectedPreset ? Color.accentColor.opacity(0.35)
+                                    : Color.gray.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain)
+                    .dropDestination(for: String.self) { ids, _ in
+                        guard let id = ids.first.flatMap(UUID.init(uuidString:)),
+                              let preset = session.presets.first(where: { $0.id == id }) else { return false }
+                        session.assign(preset, to: pad)
+                        return true
+                    }
+                    .contextMenu {
+                        Button("Clear pad") { session.assign(nil, to: pad) }
+                        Button("Learn MIDI") { session.beginMIDILearn(for: .pad(pad)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ShowEventsPanel: View {
+    let session: ShowSession
+
+    private let events: [(Action, String, String)] = [
+        (.blackout(.fade), "Blackout", "K"), (.strobe, "Strobe", "Space"), (.flashWhite, "Flash", "F"),
+        (.drop, "Drop", ""), (.kickBoost, "Kick boost", ""), (.invert, "Invert", ""),
+        (.freezeFrame, "Freeze", ""), (.logoFlash, "Logo", ""), (.panic, "Panic", "Esc Esc"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("SHOW EVENTS").font(.caption.bold()).foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(events.indices, id: \.self) { index in
+                    let (action, name, key) = events[index]
+                    EventButton(session: session, action: action, name: name, key: key)
+                }
+            }
+            HStack {
+                Button("Tap (T)") { session.perform(.tapTempo) }
+                Button("Downbeat") { session.perform(.downbeatReset) }
+            }
+            .controlSize(.small)
+        }
+    }
+}
+
+private struct EventButton: View {
+    let session: ShowSession
+    let action: Action
+    let name: String
+    let key: String
+    @State private var held = false
+
+    var body: some View {
+        let momentary = ShowCatalog.momentary(action)
+        VStack(spacing: 0) {
+            Text(name).font(.callout)
+            if !key.isEmpty { Text(key).font(.caption2).foregroundStyle(.secondary) }
+        }
+        .frame(maxWidth: .infinity, minHeight: 34)
+        .background(session.isActive(action) || held ? Color.orange.opacity(0.5) : Color.gray.opacity(0.18),
+                    in: RoundedRectangle(cornerRadius: 5))
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { _ in
+                guard !held else { return }
+                held = true
+                session.perform(action, phase: momentary ? .pressed : .triggered)
+            }
+            .onEnded { _ in
+                held = false
+                if momentary { session.perform(action, phase: .released) }
+            })
+        .contextMenu { Button("Learn MIDI") { session.beginMIDILearn(for: action) } }
+    }
+}
+
+// MARK: - Inspector
+
+private struct Inspector: View {
+    @Bindable var session: ShowSession
+    @State private var tab = "Tune"
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) {
+                ForEach(["Tune", "FX", "Look", "Input", "Output"], id: \.self) { Text($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    switch tab {
+                    case "Tune": tune
+                    case "FX": ForEach(ShowCatalog.fx, id: \.id) { ParamSlider(session: session, param: $0) }
+                    case "Look": look
+                    case "Input": InputPanel(session: session)
+                    default: OutputPanel(session: session)
+                    }
+                }
+                .padding(10)
+            }
+        }
+    }
+
+    @ViewBuilder private var tune: some View {
+        let scene = session.selectedScene
+        Text(scene.name).font(.headline)
+        if !scene.modes.isEmpty {
+            Picker("Mode", selection: Binding(get: { session.working.preview.scene.mode },
+                                              set: { mode in session.editLook { $0.scene.mode = mode } })) {
+                ForEach(scene.modes, id: \.self) { Text($0.capitalized).tag($0) }
+            }
+        }
+        if scene.params.isEmpty {
+            Text("This scene has no extra controls.").foregroundStyle(.secondary)
+        }
+        ForEach(scene.params, id: \.id) { ParamSlider(session: session, param: $0) }
+    }
+
+    @ViewBuilder private var look: some View {
+        Text("Palette").font(.headline)
+        ForEach(ShowCatalog.palettes) { palette in
+            Button { session.editLook { $0.palette = palette.colors } } label: {
+                HStack(spacing: 0) {
+                    ForEach(palette.colors.indices, id: \.self) { index in
+                        let color = palette.colors[index]
+                        Rectangle().fill(Color(red: Double(color.red), green: Double(color.green), blue: Double(color.blue)))
+                    }
+                }
+                .frame(height: 18)
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .overlay(alignment: .leading) { Text(palette.name).font(.caption2).padding(.leading, 4).shadow(radius: 2) }
+            }
+            .buttonStyle(.plain)
+        }
+        Divider()
+        HStack {
+            Button("Shuffle (X)") { session.perform(.shuffle) }
+            Button("Roll scene (N)") { session.perform(.rollScene) }
+        }
+        PresetSaver(session: session)
+    }
+}
+
+private struct PresetSaver: View {
+    let session: ShowSession
+    @State private var name = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Save preset").font(.headline)
+            TextField("Name", text: $name)
+            HStack {
+                Button("Save new") {
+                    session.savePreset(name: name.isEmpty ? session.selectedScene.name : name, updating: false)
+                    name = ""
+                }
+                if session.selectedPreset.map({ !ShowCatalog.factory.contains($0) }) == true {
+                    Button("Update \"\(session.selectedPreset?.name ?? "")\"") {
+                        session.savePreset(name: session.selectedPreset?.name ?? name, updating: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct InputPanel: View {
+    @Bindable var session: ShowSession
+
+    var body: some View {
+        Text("Audio").font(.headline)
+        Picker("Source", selection: Binding(get: { session.settings.audioSource }, set: { id in
+            session.settings.audioSource = id
+            session.configureAudio()
+        })) {
+            ForEach(session.availableAudio, id: \.id) { Text($0.name).tag($0.id) }
+        }
+        LabeledContent("Gain") {
+            Slider(value: Binding(get: { session.settings.gain }, set: {
+                session.settings.gain = $0
+                session.configureAudio()
+            }), in: 0.25...4)
+        }
+        Toggle("Auto gain", isOn: Binding(get: { session.settings.autoGain }, set: {
+            session.settings.autoGain = $0
+            session.configureAudio()
+        }))
+        Button("Open audio capture permissions…") { session.openAudioPrivacySettings() }.controlSize(.small)
+        Divider()
+        Text("Tempo").font(.headline)
+        Picker("Phrase", selection: Binding(get: { session.settings.phraseBars }, set: {
+            session.settings.phraseBars = $0
+            session.configureAudio()
+        })) {
+            ForEach([8, 16, 32], id: \.self) { Text("\($0) bars").tag($0) }
+        }
+        LabeledContent("AV offset \(Int(session.settings.avOffset)) ms") {
+            Slider(value: Binding(get: { session.settings.avOffset }, set: {
+                session.settings.avOffset = $0.rounded()
+                session.configureAudio()
+            }), in: -100...200)
+        }
+        Divider()
+        Text("Levels").font(.headline)
+        BandMeters(audio: session.scope.audio?.value ?? AudioFeatures())
+    }
+}
+
+private struct BandMeters: View {
+    let audio: AudioFeatures
+
+    var body: some View {
+        let bands: [(String, Float)] = [("Sub", audio.sub), ("Kick", audio.kick), ("Bass", audio.bass),
+                                        ("Mid", audio.lowMid), ("Snare", audio.snareBody), ("Vox", audio.vocal),
+                                        ("Pres", audio.presence), ("Air", audio.hatsAir)]
+        HStack(alignment: .bottom, spacing: 4) {
+            ForEach(bands, id: \.0) { name, value in
+                VStack(spacing: 2) {
+                    GeometryReader { proxy in
+                        VStack { Spacer(minLength: 0)
+                            Rectangle().fill(.green.gradient)
+                                .frame(height: proxy.size.height * CGFloat(min(1, max(0, value))))
+                        }
+                    }
+                    .frame(height: 60)
+                    Text(name).font(.system(size: 8))
+                }
+            }
+        }
+    }
+}
+
+private struct OutputPanel: View {
+    @Bindable var session: ShowSession
+
+    var body: some View {
+        Text("Outputs").font(.headline)
+        ForEach(session.outputConfigs, id: \.id) { config in
+            HStack {
+                Toggle(config.name, isOn: Binding(get: { session.activeOutputs.contains(config.id) },
+                                                   set: { session.setOutput($0, id: config.id) }))
+                Spacer()
+                Button("Identify") { session.identifyOutput(config.id) }.controlSize(.small)
+            }
+        }
+        Button("Toggle output (O)") { session.toggleOutput() }
+        Divider()
+        Text("Safety").font(.headline)
+        Picker("Flash limiter", selection: $session.settings.flashPolicy) {
+            Text("Strict").tag(FlashPolicy.strict)
+            Text("Standard").tag(FlashPolicy.standard)
+            Text("Off").tag(FlashPolicy.off)
+        }
+        .onChange(of: session.settings.flashPolicy) { session.publishShow() }
+        LabeledContent("Take morph \(String(format: "%.1f", session.settings.morphSeconds)) s") {
+            Slider(value: $session.settings.morphSeconds, in: 0...8)
+        }
+        Divider()
+        HStack {
+            Button(session.recording ? "Stop recording" : "Record (R)") { session.toggleRecording() }
+            Button("Still (S)") { session.perform(.saveStill) }
+        }
+        if !session.problems.isEmpty {
+            Divider()
+            Text("Problems").font(.headline)
+            ForEach(session.problems, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+        }
+    }
+}
+
+// MARK: - Parameter slider with modulation popover
+
+private struct ParamSlider: View {
+    let session: ShowSession
+    let param: Param
+    var compact = false
+    @State private var editingMod = false
+
+    var body: some View {
+        let slots = session.working.preview.scene.modSlots[param.id] ?? []
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(param.name).font(compact ? .caption : .callout)
+                Spacer()
+                Button { editingMod = true } label: {
+                    Text("≈").font(.callout.bold()).foregroundStyle(slots.isEmpty ? Color.secondary : Color.cyan)
+                }
+                .buttonStyle(.plain)
+                .help("Make this react to the music")
+                .popover(isPresented: $editingMod) { ModEditor(session: session, param: param).frame(width: 340) }
+            }
+            Slider(value: Binding(get: { session.parameter(param) }, set: { session.setParameter(param.id, value: $0) }),
+                   in: param.min...max(param.min + 0.0001, param.max))
+                .controlSize(compact ? .small : .regular)
+                .overlay(alignment: .trailing) {
+                    if !slots.isEmpty { Circle().stroke(.cyan, lineWidth: 2).frame(width: 8, height: 8).offset(x: 8) }
+                }
+        }
+        .contextMenu {
+            Button("Learn MIDI") { session.beginMIDILearn(for: param.id) }
+            Button("Reset") { session.setParameter(param.id, value: param.default) }
+        }
+    }
+}
+
+private struct ModEditor: View {
+    let session: ShowSession
+    let param: Param
+
+    private var slots: [ModSlot] { session.working.preview.scene.modSlots[param.id] ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(param.name) reacts to…").font(.headline)
+            ForEach(slots.indices, id: \.self) { index in
+                SlotRow(slot: Binding(get: { slots[index] }, set: { update(index, $0) }),
+                        remove: { remove(index) })
+                Divider()
+            }
+            if slots.count < 4 {
+                Menu("Add source") {
+                    ForEach(ModSourceOption.all) { source in
+                        Button(source.label) {
+                            let hit = source.id.hasPrefix("event.")
+                            session.setSlots(slots + [ModSlot(sourceID: source.id, mode: hit ? .hit : .follow,
+                                                              attackMS: hit ? 5 : 20, releaseMS: hit ? 250 : 120,
+                                                              amount: 0.5)], for: param.id)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(12)
+    }
+
+    private func update(_ index: Int, _ slot: ModSlot) {
+        var copy = slots
+        guard copy.indices.contains(index) else { return }
+        copy[index] = slot
+        session.setSlots(copy, for: param.id)
+    }
+
+    private func remove(_ index: Int) {
+        var copy = slots
+        guard copy.indices.contains(index) else { return }
+        copy.remove(at: index)
+        session.setSlots(copy, for: param.id)
+    }
+}
+
+private struct SlotRow: View {
+    @Binding var slot: ModSlot
+    let remove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(ModSourceOption.label(for: slot.sourceID)).bold()
+                Spacer()
+                Picker("", selection: $slot.mode) {
+                    Text("Follow").tag(ModSlot.Mode.follow)
+                    Text("Hit").tag(ModSlot.Mode.hit)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 110)
+                Button(role: .destructive, action: remove) { Image(systemName: "xmark.circle") }.buttonStyle(.plain)
+            }
+            LabeledContent("Amount \(Int(slot.amount * 100))%") { Slider(value: $slot.amount, in: -1...1) }
+            LabeledContent("Attack \(Int(slot.attackMS)) ms") { Slider(value: $slot.attackMS, in: 0...1000) }
+            LabeledContent("Release \(Int(slot.releaseMS)) ms") { Slider(value: $slot.releaseMS, in: 0...4000) }
+            HStack {
+                Picker("Curve", selection: $slot.curve) {
+                    Text("Linear").tag(ParamCurve.linear)
+                    Text("Exp").tag(ParamCurve.exponential)
+                    Text("Log").tag(ParamCurve.logarithmic)
+                    Text("S").tag(ParamCurve.sCurve)
+                }
+                Toggle("Quantize", isOn: $slot.quantizeToBeat)
+            }
+            .controlSize(.small)
+        }
+        .font(.caption)
+    }
+}
+
+// MARK: - Status bar
+
+private struct StatusBar: View {
+    let session: ShowSession
+
+    var body: some View {
+        let tempo = session.scope.tempo?.value ?? TempoState()
+        let audio = session.scope.audio?.value
+        HStack(spacing: 14) {
+            Label(session.detectedSerato ? "Serato" : "No Serato", systemImage: session.detectedSerato ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(session.detectedSerato ? .green : .secondary)
+            HStack(spacing: 4) {
+                Text(tempoLabel(tempo)).monospacedDigit()
+                ForEach(1...4, id: \.self) { beat in
+                    Circle().fill(tempo.source != .unavailable && beat == tempo.beatInBar ? Color.orange : Color.gray.opacity(0.4))
+                        .frame(width: 7, height: 7)
+                }
+                if tempo.source != .unavailable {
+                    Text("bar \(tempo.barInPhrase)/\(tempo.phraseLengthBars)").monospacedDigit()
+                }
+            }
+            deck("A", session.trackA)
+            deck("B", session.trackB)
+            Spacer()
+            Text(audio.map { String(format: "in %.0f dB", $0.rmsDBFS) } ?? "no input").monospacedDigit()
+            Text("\(session.health.framesPerSecond) fps").monospacedDigit()
+            Text("GPU \(session.health.gpuPercent)%").monospacedDigit()
+            if session.health.dropped > 0 { Text("dropped \(session.health.dropped)").foregroundStyle(.orange) }
+            if session.health.limiterActive { Text("LIMITER").foregroundStyle(.yellow) }
+            if session.recording { Label("REC", systemImage: "record.circle").foregroundStyle(.red) }
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.bar)
+    }
+
+    private func tempoLabel(_ tempo: TempoState) -> String {
+        switch tempo.source {
+        case .unavailable: return "No tempo · tap T"
+        case .link: return String(format: "Link %d · %.1f BPM", tempo.peerCount, tempo.bpm)
+        default: return String(format: "%@ · %.1f BPM", "\(tempo.source)".capitalized, tempo.bpm)
+        }
+    }
+
+    @ViewBuilder private func deck(_ name: String, _ track: SeratoTrack?) -> some View {
+        if let track {
+            Text("Deck \(name) ▶ \(track.artist) – \(track.title)").frame(maxWidth: 220, alignment: .leading)
+        }
+    }
+}
+
+private struct NoticeBanner: View {
+    @Bindable var session: ShowSession
+
+    var body: some View {
+        if let notice = session.notice {
+            Text(notice)
+                .font(.callout)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, 8)
+                .task(id: notice) {
+                    try? await Task.sleep(for: .seconds(2.5))
+                    if session.notice == notice { session.notice = nil }
+                }
+        }
+    }
+}
+
+/// Hands the hosting NSWindow to the session once it exists.
+private struct WindowReader: NSViewRepresentable {
+    let onWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                window.identifier = NSUserInterfaceItemIdentifier("control")
+                onWindow(window)
+                #if DEBUG
+                // Debug aid for headless checks: `-ONONE_SNAPSHOT /path.png` saves the control window's layout.
+                if let path = UserDefaults.standard.string(forKey: "ONONE_SNAPSHOT") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                        guard let content = window.contentView,
+                              let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return }
+                        content.cacheDisplay(in: content.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                    }
+                }
+                #endif
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}

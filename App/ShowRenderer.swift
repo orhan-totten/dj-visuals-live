@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import OOAssets
 import OOCore
 import OOMod
 import OOOutput
@@ -32,6 +33,8 @@ struct RenderState: Sendable {
     var takeAt: SignalTime?
     var takeSeconds = 0.0
     var assets: [AssetID: OutputFrame] = [:]
+    /// Moving media; the renderer pulls a frame per tick.
+    var players: [AssetID: MediaTexturePlayer] = [:]
     var outputs: [OutputTarget] = []
     var recording = false
     var recordingOutput: String?
@@ -50,6 +53,8 @@ struct RenderHealth: Equatable, Sendable {
 final class RenderExchange: Sendable {
     let state: OSAllocatedUnfairLock<RenderState>
     let health = OSAllocatedUnfairLock(initialState: RenderHealth())
+    /// Latest learned MIDI CC values (0...1), keyed by OOMod source ID `midi.<channel>.<cc>.<device>`.
+    let controllers = OSAllocatedUnfairLock(initialState: [String: Float]())
     let preview = OutputFrames()
     let program = OutputFrames()
 
@@ -74,7 +79,16 @@ final class ShowRenderer: @unchecked Sendable {
     private let programGraph: LookGraph
     private let previewGraph: LookGraph
     private let isolatedGraph: LookGraph
-    private let mod: any ModEngine = SignalModPreview()
+    // Envelopes and smoothing are per picture, so each one gets its own matrix.
+    private let programMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
+    private let previewMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
+    private let sceneAMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
+    private let sceneBMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
+    /// Every onset since the last frame, so short hits are not lost between frames.
+    private var frameEvents: [SignalSample<SignalEvent>] = []
+    private var mediaClocks: [AssetID: MediaPlaybackClock] = [:]
+    private var mediaFrames: [AssetID: OutputFrame] = [:]
+    private var lastEvents: [SignalEvent.Kind: SignalSample<SignalEvent>] = [:]
     private let basePool: OutputTexturePool
     private let monitorPool: OutputTexturePool
     private let previewPool: OutputTexturePool
@@ -140,6 +154,15 @@ final class ShowRenderer: @unchecked Sendable {
         guard !inFlight, let buffer = queue.makeCommandBuffer() else { missed += 1; return }
         let state = exchange.state.withLock { $0 }
         input = signals.snapshot(previous: input)
+        frameEvents.removeAll(keepingCapacity: true)
+        for kind in SignalEvent.Kind.allCases {
+            if let event = signals.latestEvent(kind, previous: lastEvents[kind]),
+               event.timestamp != lastEvents[kind]?.timestamp {
+                lastEvents[kind] = event
+                frameEvents.append(event)
+            }
+        }
+        let assets = mediaAssets(state, at: now)
         let target = state.outputs.first(where: { $0.configuration.assignment == .program })?.size
             ?? CGSize(width: 1920, height: 1080)
         let internalSize = CGSize(width: max(64, floor(target.width * CGFloat(scale))),
@@ -169,9 +192,9 @@ final class ShowRenderer: @unchecked Sendable {
         let prior = transitionFrame
 
         var leases = [raw, program, preview]
-        encodeLook(state.program, graph: programGraph, assets: state.assets, at: now, into: raw, commands: buffer,
+        encodeLook(state.program, graph: programGraph, mod: programMod, assets: assets, at: now, into: raw, commands: buffer,
                    kickBoost: state.cues.kickBoost && panic == 1)
-        encodeLook(state.preview, graph: previewGraph, assets: state.assets, at: now, into: preview, commands: buffer)
+        encodeLook(state.preview, graph: previewGraph, mod: previewMod, assets: assets, at: now, into: preview, commands: buffer)
         if state.cues.freeze && freeze == nil { freeze = previousBase }
         if !state.cues.freeze { freeze = nil }
 
@@ -187,7 +210,7 @@ final class ShowRenderer: @unchecked Sendable {
         let main = freeze ?? raw
         leases.append(main)
         if let prior { leases.append(prior) }
-        let logoAsset = state.program.overlays.first(where: { $0.kind == .emblem })?.assetID.flatMap { state.assets[$0] }
+        let logoAsset = state.program.overlays.first(where: { $0.kind == .emblem })?.assetID.flatMap { assets[$0] }
         var picture = main
         let showLogo = flash && state.cues.logo && logoAsset != nil
         if !state.program.overlays.isEmpty, let logoAsset, !showLogo,
@@ -235,7 +258,7 @@ final class ShowRenderer: @unchecked Sendable {
                 } else {
                     guard let isolated = auxiliaryPool.acquire(width: Int(internalSize.width),
                                                                height: Int(internalSize.height), at: now) else { continue }
-                    encodeLook(look, graph: isolatedGraph, assets: state.assets, at: now, into: isolated, commands: buffer)
+                    encodeLook(look, graph: isolatedGraph, mod: config.assignment == .sceneB ? sceneBMod : sceneAMod, assets: assets, at: now, into: isolated, commands: buffer)
                     source = isolated
                     leases.append(isolated)
                 }
@@ -293,9 +316,37 @@ final class ShowRenderer: @unchecked Sendable {
         buffer.commit()
     }
 
-    private func encodeLook(_ look: Look, graph: LookGraph, assets: [AssetID: OutputFrame], at time: SignalTime,
+    /// Stills plus the current frame of each playing video (held when the decoder is behind).
+    private func mediaAssets(_ state: RenderState, at now: SignalTime) -> [AssetID: OutputFrame] {
+        guard !state.players.isEmpty else {
+            if !mediaClocks.isEmpty { mediaClocks.removeAll(); mediaFrames.removeAll() }
+            return state.assets
+        }
+        var assets = state.assets
+        let tempo = input.tempo?.value
+        let beat = tempo.flatMap { $0.source == .unavailable ? nil : $0.beat }
+        for (id, player) in state.players {
+            var clock = mediaClocks[id] ?? MediaPlaybackClock(duration: player.duration)
+            let position = clock.advance(hostSeconds: now.seconds, beat: beat, bpm: tempo?.bpm ?? 120)
+            mediaClocks[id] = clock
+            if let frame = player.frame(at: position) {
+                mediaFrames[id] = OutputFrame(texture: frame.texture, time: now)
+            }
+            if let frame = mediaFrames[id] { assets[id] = frame }
+        }
+        for id in mediaClocks.keys where state.players[id] == nil {
+            mediaClocks[id] = nil
+            mediaFrames[id] = nil
+        }
+        return assets
+    }
+
+    private var controllerValues: [String: Float] { exchange.controllers.withLock { $0 } }
+
+    private func encodeLook(_ look: Look, graph: LookGraph, mod: ModulationMatrix, assets: [AssetID: OutputFrame], at time: SignalTime,
                             into frame: OutputFrame, commands: any MTLCommandBuffer, kickBoost: Bool = false) {
-        let params = mod.evaluate(base: look.scene.params, slots: look.scene.modSlots, signals: input, at: time)
+        let params = mod.evaluate(base: look.scene.params, slots: look.scene.modSlots.mapValues(ModSourceOption.migrated),
+                                  signals: input, controllerValues: controllerValues, events: frameEvents, at: time)
         var sample = input
         if let audio = sample.audio {
             var value = audio.value
@@ -374,64 +425,49 @@ extension ParamValue {
     }
 }
 
-struct ModSource: Identifiable {
+/// A modulation source offered in the UI. IDs are OOMod's `ModSource` IDs.
+struct ModSourceOption: Identifiable, Hashable {
     let id: String
     let label: String
 
-    static let all = [
-        Self(id: "audio.kick", label: "Kick"), Self(id: "audio.sub", label: "Sub"),
-        Self(id: "audio.bass", label: "Bass"), Self(id: "audio.mid", label: "Mid"),
-        Self(id: "audio.high", label: "High"), Self(id: "audio.energy", label: "Energy"),
-        Self(id: "audio.inputEQ", label: "Input EQ"), Self(id: "tempo.beat", label: "Beat sine"),
+    static let all: [Self] = [
+        Self(id: "audio.kick", label: "Kick level"), Self(id: "audio.sub", label: "Sub"),
+        Self(id: "audio.bass", label: "Bass"), Self(id: "audio.lowMid", label: "Low mid"),
+        Self(id: "audio.snareBody", label: "Snare body"), Self(id: "audio.vocal", label: "Vocal"),
+        Self(id: "audio.presence", label: "Presence"), Self(id: "audio.hatsAir", label: "Hats / air"),
+        Self(id: "audio.energy", label: "Energy"), Self(id: "audio.build", label: "Build"),
+        Self(id: "audio.centroid", label: "Brightness (centroid)"), Self(id: "audio.inputEQ", label: "Input EQ"),
+        Self(id: "event.kick", label: "Kick hit"), Self(id: "event.snare", label: "Snare hit"),
+        Self(id: "event.hat", label: "Hat hit"), Self(id: "event.drop", label: "Drop"),
+        Self(id: "event.breakdownStart", label: "Breakdown start"), Self(id: "event.phraseStart", label: "Phrase start"),
+        Self(id: "event.trackChanged", label: "Track change"),
+        Self(id: "lfo:sine:beats:1.0:0", label: "LFO sine · 1 beat"),
+        Self(id: "lfo:sine:beats:4.0:0", label: "LFO sine · 1 bar"),
+        Self(id: "lfo:triangle:beats:16.0:0", label: "LFO triangle · 4 bars"),
+        Self(id: "lfo:sawUp:beats:32.0:0", label: "LFO saw · 8 bars"),
+        Self(id: "lfo:square:beats:0.5:0", label: "LFO square · 1/8"),
+        Self(id: "lfo:smoothRandom:beats:4.0:0", label: "Smooth random · 1 bar"),
         Self(id: "deck.crossfader", label: "Crossfader"), Self(id: "deck.mixPosition", label: "Mix position"),
+        Self(id: "deck.a.fader", label: "Deck A fader"), Self(id: "deck.b.fader", label: "Deck B fader"),
         Self(id: "deck.a.filter", label: "Deck A filter"), Self(id: "deck.b.filter", label: "Deck B filter"),
-        Self(id: "constant", label: "Constant"),
+        Self(id: "deck.a.eqLow", label: "Deck A low EQ"), Self(id: "deck.b.eqLow", label: "Deck B low EQ"),
+        Self(id: "constant.1.0", label: "Constant"),
     ]
 
-    static func value(_ sourceID: String, in signals: SignalSnapshot) -> Float {
-        let audio = signals.audio?.value ?? AudioFeatures()
-        let decks = signals.decks?.value ?? DeckState()
-        switch sourceID {
-        case "audio.kick": return audio.kick
-        case "audio.sub": return audio.sub
-        case "audio.bass": return audio.bass
-        case "audio.mid": return audio.lowMid
-        case "audio.high": return audio.hatsAir
-        case "audio.energy": return audio.energy
-        case "audio.inputEQ": return audio.inputEQ
-        case "tempo.beat": return Float(0.5 + 0.5 * sin((signals.tempo?.value.beatPhase ?? 0) * 2 * .pi))
-        case "deck.crossfader": return decks.crossfader
-        case "deck.mixPosition": return decks.mixPosition
-        case "deck.a.filter": return decks.a.filter
-        case "deck.b.filter": return decks.b.filter
-        case "constant": return 1
-        default: return 0
-        }
-    }
-}
+    static func label(for id: String) -> String { all.first { $0.id == id }?.label ?? id }
 
-/// Stateless preview evaluation until OOMod supplies its envelope engine.
-struct SignalModPreview: ModEngine {
-    func evaluate(base: [ParamID: ParamValue], slots: [ParamID: [ModSlot]],
-                  signals: SignalSnapshot, at time: SignalTime) -> [ParamID: ParamValue] {
-        var result = base
-        let defaultParams = Dictionary(uniqueKeysWithValues: ShowCatalog.macros.map { ($0.id, $0) })
-        for (id, modifiers) in slots {
-            let param = defaultParams[id]
-            let start = base[id]?.scalar ?? param?.default ?? 0.5
-            let depth = modifiers.prefix(Modulation.maxSlotsPerParam).reduce(Float.zero) { total, slot in
-                let source = ModSource.value(slot.sourceID, in: signals)
-                let shaped: Float
-                switch slot.curve {
-                case .linear: shaped = source
-                case .exponential: shaped = source * source
-                case .logarithmic: shaped = sqrt(max(0, source))
-                case .sCurve: shaped = source * source * (3 - 2 * source)
-                }
-                return total + shaped * slot.amount
-            }
-            result[id] = .scalar(param?.clamped(start + depth) ?? min(1, max(0, start + depth)))
+    /// Source IDs written by the Phase 0 build, mapped to their OOMod equivalents.
+    static let legacy: [String: String] = [
+        "audio.mid": "audio.lowMid", "audio.high": "audio.hatsAir",
+        "tempo.beat": "lfo:sine:beats:1.0:0", "constant": "constant.1.0",
+    ]
+
+    static func migrated(_ slots: [ModSlot]) -> [ModSlot] {
+        slots.map { slot in
+            guard let id = legacy[slot.sourceID] else { return slot }
+            var copy = slot
+            copy.sourceID = id
+            return copy
         }
-        return result
     }
 }
