@@ -49,9 +49,6 @@ struct ControlWindow: View {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             keyMonitor = nil
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-            session.autosave(cleanShutdown: true)
-        }
         .alert("The flash limiter is off", isPresented: $session.limiterReminder) {
             Button("Turn it back on (Strict)") {
                 session.settings.flashPolicy = .strict
@@ -213,20 +210,20 @@ private struct PresetRow: View {
 
     var body: some View {
         let mine = session.isUserPreset(preset)
-        Button { session.load(preset) } label: {
-            HStack {
-                if mine {
-                    Image(systemName: preset.isFavourite ? "star.fill" : "star").foregroundStyle(.yellow)
-                        .onTapGesture { session.favourite(preset) }
-                }
-                Text(preset.name)
-                Spacer()
-                EnergyDots(rating: preset.energyRating)
+        // A plain row rather than a Button: on macOS a button inside a List swallows the mouse-down,
+        // so the drag onto a pad never starts.
+        HStack {
+            if mine {
+                Image(systemName: preset.isFavourite ? "star.fill" : "star").foregroundStyle(.yellow)
+                    .onTapGesture { session.favourite(preset) }
             }
-            .contentShape(Rectangle())
+            Text(preset.name)
+            Spacer()
+            EnergyDots(rating: preset.energyRating)
         }
-        .buttonStyle(.plain)
-        .draggable(preset.id.uuidString)
+        .contentShape(Rectangle())
+        .onTapGesture { session.load(preset) }
+        .onDrag { NSItemProvider(object: preset.id.uuidString as NSString) }
         .listRowBackground(preset.id == session.working.selectedPreset ? Color.accentColor.opacity(0.3) : nil)
         .contextMenu {
             Button("Load into Preview") { session.load(preset) }
@@ -417,6 +414,8 @@ private struct MacroStrip: View {
 
 private struct PadGrid: View {
     @Bindable var session: ShowSession
+    /// The pad a preset is being dragged over, outlined so the drop target is clear.
+    @State private var targetedPad: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -442,10 +441,22 @@ private struct PadGrid: View {
                                     : Color.gray.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
                     }
                     .buttonStyle(.plain)
-                    .dropDestination(for: String.self) { ids, _ in
-                        guard let id = ids.first.flatMap(UUID.init(uuidString:)),
-                              let preset = session.presets.first(where: { $0.id == id }) else { return false }
-                        session.assign(preset, to: pad)
+                    .overlay {
+                        if targetedPad == pad { RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: 2) }
+                    }
+                    .onDrop(of: [.plainText, .utf8PlainText], isTargeted: Binding(
+                        get: { targetedPad == pad },
+                        set: { targetedPad = $0 ? pad : (targetedPad == pad ? nil : targetedPad) }
+                    )) { providers in
+                        guard let provider = providers.first(where: { $0.canLoadObject(ofClass: NSString.self) })
+                        else { return false }
+                        _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                            guard let text = object as? NSString, let id = UUID(uuidString: text as String) else { return }
+                            Task { @MainActor in
+                                guard let preset = session.presets.first(where: { $0.id == id }) else { return }
+                                session.assign(preset, to: pad)
+                            }
+                        }
                         return true
                     }
                     .contextMenu {

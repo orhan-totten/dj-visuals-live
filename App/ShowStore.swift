@@ -117,7 +117,7 @@ struct ShowStore: Sendable {
 
     func read<Value: Codable>(_ type: Value.Type, from file: String) throws -> Value? {
         let url = root.appending(path: file)
-        guard FileManager.default.fileExists(atPath: url.path()) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
         let data = try Data(contentsOf: url)
         let version = try JSONDecoder().decode(Schema.self, from: data)
         guard version.schema == 1 else { throw ShowStoreError.unsupportedSchema(version.schema) }
@@ -130,7 +130,7 @@ struct ShowStore: Sendable {
 
     func presets() throws -> [Preset] {
         let folder = root.appending(path: "Presets", directoryHint: .isDirectory)
-        guard FileManager.default.fileExists(atPath: folder.path()) else { return [] }
+        guard FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return [] }
         let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
                                                    options: [.skipsHiddenFiles])
         return try (files?.allObjects.compactMap { $0 as? URL } ?? [])

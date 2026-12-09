@@ -139,7 +139,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         let startingShow = previous.isCleanShutdown ? previous : WorkingShow(look: ShowCatalog.factory[0].look)
         working = startingShow
         if !previous.isCleanShutdown {
-            if FileManager.default.fileExists(atPath: store.root.appending(path: "WorkingShow.json").path()) {
+            if FileManager.default.fileExists(atPath: store.root.appending(path: "WorkingShow.json").path(percentEncoded: false)) {
                 initialRestore = previous
             }
         }
@@ -199,6 +199,12 @@ final class ShowSession: @preconcurrency ControlRouter {
             settings.audioSource = "serato"
         }
         watchApplications()
+        // Saved here rather than in the control window: closing that window quits the app, and its
+        // views are gone by the time the app terminates, so a view-level hook never ran.
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
+                                               queue: .main) { @Sendable [weak self] _ in
+            MainActor.assumeIsolated { self?.autosave(cleanShutdown: true) }
+        }
         controllerProfiles = (try? ControllerProfile.bundledProfiles()) ?? []
         if let rules = try? TrackRules.load(from: store.root.appending(path: "Rules.json")) { trackRules = rules }
         applyControllerProfile()

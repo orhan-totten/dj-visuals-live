@@ -20,6 +20,13 @@ if [[ ${ONONE_CI_NESTED_SANDBOX:-1} == 0 ]]; then
     swiftpm_args+=(--disable-sandbox)
 fi
 
+# URL.path() percent-encodes ("Application%20Support"), so FileManager never finds the file and saved
+# data silently fails to load. Use .path(percentEncoded: false) or .path instead.
+if grep -rn --include='*.swift' '\.path()' App Packages/*/Sources; then
+    echo "Use .path(percentEncoded: false) instead of .path() for file system paths." >&2
+    exit 1
+fi
+
 xcodegen generate
 if [[ ${ONONE_CI_HEADLESS:-0} == 1 ]]; then
     xcodebuild "${xcode_args[@]}" build build-for-testing

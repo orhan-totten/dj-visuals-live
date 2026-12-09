@@ -26,7 +26,7 @@ final class AppAssetLibrary: Sendable {
             let folder = store.root.appending(path: "Legacy-\(stamp)", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: index, to: folder.appending(path: "Library.json"))
-            if FileManager.default.fileExists(atPath: store.mediaDirectory.path()) {
+            if FileManager.default.fileExists(atPath: store.mediaDirectory.path(percentEncoded: false)) {
                 try FileManager.default.moveItem(at: store.mediaDirectory, to: folder.appending(path: "Media"))
             }
             legacy = folder
