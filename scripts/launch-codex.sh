@@ -45,6 +45,8 @@ case "${1:-}" in
       run_agent "$b" "$d" "$brief"
     done
     echo "8 agents started. Logs: $LOGS"
+    wait
+    echo "all phase 1 agents finished"
     ;;
   phase2)
     d="$WT_ROOT/integration"
