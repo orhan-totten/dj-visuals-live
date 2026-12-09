@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "OOSerato", targets: ["OOSerato"])],
     dependencies: [.package(path: "../OOCore")],
     targets: [
-        .target(name: "OOSerato", dependencies: ["OOCore"]),
-        .testTarget(name: "OOSeratoTests", dependencies: ["OOSerato"]),
+        .target(name: "OOSerato", dependencies: ["OOCore"], resources: [.copy("Profiles")]),
+        .testTarget(name: "OOSeratoTests", dependencies: ["OOSerato", "OOCore"], resources: [.copy("Fixtures")]),
     ]
 )

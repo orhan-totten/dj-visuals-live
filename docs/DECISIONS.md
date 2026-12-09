@@ -9,3 +9,10 @@
 - Presets start at schema 1. The decoder rejects unsupported schemas and supplies defaults for missing optional preset metadata.
 - The Phase 0 scene is a gently pulsing Metal clear colour. It uses a deterministic 120 BPM kick signal from OOSim and needs no shader compiler. Each preview surface renders the same sampled signal on its own display link. Shared Program frame distribution belongs to the compositor work.
 - Open the output on launch. Prefer a display other than the control window's display for borderless fullscreen. With only one display, place the borderless output in a corner so the control window remains available.
+
+## W2 Serato bridge and simulator
+
+- The history integration follows the newest legacy `.session` file across configured `_Serato_` roots. Deck values 1 and 2 map to A and B. Other decks and offline rows retain metadata with an unspecified deck. A track's start time comes from ADAT field 28. Serato DJ 4 installations that only write `master.sqlite` need a separate history source. [Legacy layout and Serato DJ 4 history](https://github.com/ben-xo/sslscrobbler)
+- Deck audibility is play state × channel fader × crossfader curve. The model exposes the raw crossfader and the normalized audible gain ratio. Near ties retain the prior live deck. The eight-beat rule fires once per load after an uninterrupted lead, with immediate newest-track fallback when a usable controller is absent.
+- Controller profiles use zero-based MIDI channels and the coarse CC for controls that send paired CCs. Pad addresses cover the unshifted Hot Cue mode. A Play button press is an inferred transport toggle. The learn wizard can replace any binding and calibrate its range and direction. The Rane One table uses provisional inMusic-style addresses because a published Rane One address table was unavailable.
+- Session tags take precedence. Missing standard metadata is filled from the audio file. Artwork, cue positions and beatgrid markers are read on demand from the current track. Crate membership is absent from the documented legacy history fields. The per-deck audio deliverable is a report with a proposed default-off flag.
