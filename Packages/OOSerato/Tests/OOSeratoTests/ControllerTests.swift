@@ -5,7 +5,7 @@ import Testing
 
 @Test func bundledProfilesDecodeAndHandlePublishedAddresses() throws {
     let profiles = try ControllerProfile.bundledProfiles()
-    #expect(Set(profiles.map(\.id)) == ["ddj-flx4", "ddj-sb3", "ddj-rev1", "ddj-1000srt", "rane-one", "mixtrack-pro-fx"])
+    #expect(Set(profiles.map(\.id)) == ["ddj-flx4", "ddj-sb3", "ddj-rev1", "ddj-1000srt", "rane-one", "mixtrack-pro-fx", "mc7000"])
     #expect(profiles.allSatisfy { $0.verification == .unverified && $0.bindings.count >= 19 })
 
     let profile = try #require(profiles.first { $0.id == "ddj-flx4" })
@@ -20,6 +20,11 @@ import Testing
     #expect(try send([0x90, 0x0b, 127]) != nil)
     #expect(try send([0x99, 0x10, 100]) == ControllerInput(.init(.pad, deck: .b, pad: 2), value: 1))
     #expect(try send([0x99, 0x10, 0]) == ControllerInput(.init(.pad, deck: .b, pad: 2), value: 0))
+
+    let mc7000 = try #require(profiles.first { $0.id == "mc7000" })
+    var denon = ControllerMapper(profile: mc7000)
+    #expect(denon.consume(try #require(ControllerMIDIMessage([0xbf, 0x08, 127]))) == ControllerInput(.init(.crossfader), value: 1))
+    #expect(denon.consume(try #require(ControllerMIDIMessage([0x95, 0x14, 100])))?.target == .init(.pad, deck: .b, pad: 1))
     #expect(ControllerMIDIMessage([0xe0, 0, 64])?.value == 8192)
     #expect(ControllerMIDIMessage([0xb0, 0x80, 0]) == nil)
 }
@@ -138,6 +143,8 @@ private func update(_ track: SeratoTrack, row: UInt32) -> SessionUpdate {
     #expect(match("Rane ONE") == "rane-one")
     #expect(match("Numark Mixtrack Pro FX") == "mixtrack-pro-fx")
     #expect(match("DDJ-SB3") == "ddj-sb3")
+    #expect(match("DENON DJ MC7000") == "mc7000")
+    #expect(match("Denon MC7000 MIDI") == "mc7000")
     #expect(match("IAC Driver Bus 1") == nil)
     #expect(match("Launchpad Mini") == nil)
 }

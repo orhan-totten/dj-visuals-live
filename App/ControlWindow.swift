@@ -1574,7 +1574,7 @@ private struct OnboardingGuide: View {
             Label("\(profile.name) found. Its faders and crossfader steer the visuals.", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
         } else {
-            Text("Plug in your DJ controller and it is picked up automatically (DDJ-FLX4, REV1, SB3, 1000SRT, Rane One, Mixtrack Pro FX). Others can be learned in the Input tab.")
+            Text("Plug in your DJ controller and it is picked up automatically (DDJ-FLX4, REV1, SB3, 1000SRT, Rane One, Mixtrack Pro FX, Denon MC7000). Others can be learned in the Input tab.")
                 .foregroundStyle(.secondary)
         }
     }

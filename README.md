@@ -18,7 +18,7 @@ tune looks in a control window and send a clean, full-screen picture to a projec
 - **Tempo:** Ableton Link when Serato shares it, otherwise locked to the kick, or tap tempo.
 - **Knows the decks:** reads Serato's play history for track names, and auto-detects DJ
   controllers (Pioneer DDJ-FLX4, DDJ-REV1, DDJ-SB3, DDJ-1000SRT, Rane One, Numark Mixtrack Pro
-  FX) so crossfader and faders steer the visuals. Other controllers can be learned.
+  FX, Denon DJ MC7000) so crossfader and faders steer the visuals. Other controllers can be learned.
 - **Your media:** photos and videos become backgrounds; logos with transparency become emblems
   you can place, resize and fade.
 - **Scenes and effects:** GPU scenes, kaleidoscope, tiles, twist, spin, lens, bloom, colour

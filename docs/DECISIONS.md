@@ -85,3 +85,6 @@ Now:
 - scripts/sign.sh picks Developer ID Application, else Apple Development, else ad hoc. A stable
   identity keeps macOS microphone/audio-capture permission across rebuilds. CI stays ad hoc.
 - scripts/release.sh notarises only with a Developer ID certificate and NOTARY_PROFILE.
+
+## Denon DJ MC7000 profile
+MIDI addresses come from the published Mixxx mapping (Denon-MC7000.midi.xml): mixer CCs on channels 1–2 (fader 0x1C, EQ 0x17–0x19, filter 0x1A, pitch MSB 0x09), crossfader CC 0x08 on channel 16, play note 0x00, pads notes 0x14–0x1B on channels 5–6, load notes 0x02/0x03 on channel 16. Only mixer channels 1 and 2 drive decks A and B, because the deck model has two decks. Marked unverified until tried on hardware.

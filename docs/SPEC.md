@@ -171,7 +171,7 @@ Serato has **no public real-time API**. We integrate through five independent la
 
 CoreMIDI lets us read the DJ's controller (e.g. Pioneer DDJ, Rane, Numark, Reloop) **at the same time as Serato**.
 - **Controller profiles** (JSON) map incoming MIDI to semantic signals: `deck[n].play`, `deck[n].channelFader`, `deck[n].eqLow/Mid/High`, `deck[n].filter`, `crossfader`, `deck[n].pad[k]`, `deck[n].loadTrack`, `deck[n].jogTouch`, `deck[n].pitch`.
-- Ship profiles for **Pioneer DDJ-FLX4, DDJ-SB3, DDJ-REV1, DDJ-1000SRT, Rane One, Numark Mixtrack Pro FX**, plus a **"Learn my controller" wizard**: "move crossfader fully left… right", "move deck 1 fader…", and so on.
+- Ship profiles for **Pioneer DDJ-FLX4, DDJ-SB3, DDJ-REV1, DDJ-1000SRT, Rane One, Numark Mixtrack Pro FX, Denon DJ MC7000**, plus a **"Learn my controller" wizard**: "move crossfader fully left… right", "move deck 1 fader…", and so on.
 - Derived signals: `liveDeck` (which deck is audible, from faders × crossfader curve × play state), `mixPosition` 0…1 (A→B), `transitionActive` (both decks audible), `filterSweep` (DJ filter knob = great visual modulator), `eqKill` events (bass kill or bass swap is a classic "drop" cue).
 - These signals are **mod sources** (§7) and **rule triggers** (§11.4).
 - Optional (spike): Serato DJ Pro **MIDI output** (LED feedback) to a virtual port (IAC). If the user maps a virtual "Serato → Visuals" MIDI device in Serato with output lighting on, we read play/cue/sync states from it. Document as advanced; not required.
