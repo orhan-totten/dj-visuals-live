@@ -1,0 +1,4 @@
+# W4b — Generative & utility scenes (codex-scenes-gen)
+Read AGENTS.md and docs/SPEC.md fully first. Work autonomously until your deliverables and acceptance criteria are met or you are truly blocked; do not stop to ask questions — record assumptions in docs/DECISIONS.md. Commit small green steps on your current branch (run scripts/ci.sh before each commit). Keep docs/progress/ W4b.md updated.
+Owns: Packages/OORender/Sources/OORender/Scenes/Generative and /Utility.
+Deliverables: SPEC §8.3 B and C — Smoke, Bulb, Lattice, Kaleid, Flow, Flock, Growth, Dive, Geometry, Rig, Constellation, Meters (5 modes), Solid/Strobe/Black. Original designs. Each declares 3–8 sliders mapped to the generic slider IDs, reacts structurally to kicks, holds 60 fps at 1080p on M1 (expose a quality knob the perf governor can lower), render tests.

@@ -1,0 +1,4 @@
+# W4a — Asset scenes (codex-scenes-assets)
+Read AGENTS.md and docs/SPEC.md fully first. Work autonomously until your deliverables and acceptance criteria are met or you are truly blocked; do not stop to ask questions — record assumptions in docs/DECISIONS.md. Commit small green steps on your current branch (run scripts/ci.sh before each commit). Keep docs/progress/ W4a.md updated.
+Owns: Packages/OORender/Sources/OORender/Scenes/Assets (+ their shaders/tests).
+Deliverables: SPEC §8.3 A — Canvas (all 21 modes + controls), Canvas Filter (all styles), Object (3D looks; take meshes via the OOAssets protocol — stub with a built-in mesh until W5 lands), Deck Split, Shader host (ISF uniforms per SPEC §9.5; consume compiled MSL from OOAssets, stub meanwhile). Use the VisualScene protocol from OOCore; textures arrive via FrameContext. Every scene kick-reactive, 60 fps at 1080p on M1, render tests for each mode.
