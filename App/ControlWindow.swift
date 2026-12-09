@@ -488,18 +488,23 @@ private struct Inspector: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
             .padding(8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     switch tab {
                     case "Tune": tune
-                    case "FX": ForEach(ShowCatalog.fx, id: \.id) { ParamSlider(session: session, param: $0) }
+                    case "FX":
+                        ResetHeader(session: session, title: "Effects", params: ShowCatalog.fx)
+                        ForEach(ShowCatalog.fx, id: \.id) { ParamSlider(session: session, param: $0) }
                     case "Look": look
                     case "Auto": AutoPanel(session: session)
                     case "Input": InputPanel(session: session)
                     default: OutputPanel(session: session)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
             }
         }
@@ -507,7 +512,7 @@ private struct Inspector: View {
 
     @ViewBuilder private var tune: some View {
         let scene = session.selectedScene
-        Text(scene.name).font(.headline)
+        ResetHeader(session: session, title: scene.name, params: scene.params)
         if !scene.modes.isEmpty {
             Picker("Mode", selection: Binding(get: { session.working.preview.scene.mode },
                                               set: { mode in session.editLook { $0.scene.mode = mode } })) {
@@ -802,10 +807,21 @@ private struct ParamSlider: View {
 
     var body: some View {
         let slots = session.working.preview.scene.modSlots[param.id] ?? []
+        let ends = ShowCatalog.ends(for: param)
+        let changed = abs(session.parameter(param) - param.default) > 0.0005
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
-                Text(param.name).font(compact ? .caption : .callout)
-                Spacer()
+                Text(param.name).font(compact ? .caption : .callout).lineLimit(1)
+                    .onTapGesture(count: 2) { session.setParameter(param.id, value: param.default) }
+                Spacer(minLength: 2)
+                if changed {
+                    Button { session.setParameter(param.id, value: param.default) } label: {
+                        Image(systemName: "arrow.counterclockwise").font(compact ? .caption2 : .caption)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Reset \(param.name) to default")
+                }
                 Button { editingMod = true } label: {
                     Text("≈").font(.callout.bold()).foregroundStyle(slots.isEmpty ? Color.secondary : Color.cyan)
                 }
@@ -816,13 +832,45 @@ private struct ParamSlider: View {
             Slider(value: Binding(get: { session.parameter(param) }, set: { session.setParameter(param.id, value: $0) }),
                    in: param.min...max(param.min + 0.0001, param.max))
                 .controlSize(compact ? .small : .regular)
-                .overlay(alignment: .trailing) {
-                    if !slots.isEmpty { Circle().stroke(.cyan, lineWidth: 2).frame(width: 8, height: 8).offset(x: 8) }
+            if !compact {
+                ZStack {
+                    if ends.centred { Text("off").foregroundStyle(.tertiary) }
+                    HStack {
+                        Text(ends.low)
+                        Spacer()
+                        Text(ends.high)
+                    }
                 }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
         }
+        .frame(maxWidth: .infinity)
+        .help("\(param.name): \(ends.low) ↔ \(ends.high). Double-click the name to reset.")
         .contextMenu {
+            Button("Reset to default") { session.setParameter(param.id, value: param.default) }
+            if !slots.isEmpty { Button("Stop reacting to the music") { session.setSlots([], for: param.id) } }
             Button("Learn MIDI") { session.beginMIDILearn(for: param.id) }
-            Button("Reset") { session.setParameter(param.id, value: param.default) }
+        }
+    }
+}
+
+/// Section title with a button that puts every setting in it back to default.
+private struct ResetHeader: View {
+    let session: ShowSession
+    let title: String
+    let params: [Param]
+
+    var body: some View {
+        HStack {
+            Text(title).font(.headline).lineLimit(1)
+            Spacer()
+            if !params.isEmpty {
+                Button("Reset all") { session.resetParameters(params) }
+                    .controlSize(.small)
+                    .disabled(session.isDefault(params))
+                    .help("Put every setting here back to default and stop them reacting to the music")
+            }
         }
     }
 }

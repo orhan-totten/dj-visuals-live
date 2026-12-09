@@ -25,6 +25,41 @@ enum ShowCatalog {
         Param(id: "vignette", name: "Vignette", default: 0, min: 0, max: 1),
     ]
 
+    /// What each end of a slider does, shown under it so nobody has to guess.
+    struct Ends {
+        let low: String
+        let high: String
+        /// Bipolar settings do nothing in the middle and go opposite ways either side.
+        var centred = false
+    }
+
+    static func ends(for param: Param) -> Ends {
+        switch param.id.rawValue {
+        case "react": Ends(low: "Calm", high: "Hits hard")
+        case "chaos": Ends(low: "Steady", high: "Chaotic")
+        case "trails": Ends(low: "No trails", high: "Long trails")
+        case "heat": Ends(low: "Cool", high: "Hot")
+        case "brightness": Ends(low: "Dim", high: "Bright")
+        case "decay": Ends(low: "Snappy", high: "Lingers")
+        case "symmetry": Ends(low: "Off", high: "Kaleidoscope")
+        case "tiles": Ends(low: "Off", high: "Many tiles")
+        case "twist": Ends(low: "← Twist left", high: "Twist right →", centred: true)
+        case "slice": Ends(low: "Off", high: "Sliced up")
+        case "spin": Ends(low: "↺ Anticlockwise", high: "Clockwise ↻", centred: true)
+        case "lens": Ends(low: "Flat", high: "Fisheye")
+        case "bloom": Ends(low: "Off", high: "Glowing")
+        case "hueDrift": Ends(low: "Fixed colours", high: "Colours cycle")
+        case "vignette": Ends(low: "Off", high: "Dark edges")
+        case "speed": Ends(low: "Slower", high: "Faster")
+        case "density": Ends(low: "Fewer", high: "More")
+        case "complexity": Ends(low: "Simpler", high: "More detail")
+        case "edge": Ends(low: "Softer", high: "Sharper")
+        case "contrast": Ends(low: "Softer", high: "Punchier")
+        case "tilt": Ends(low: "Flat", high: "Tilted")
+        default: param.min < 0 ? Ends(low: "← Less", high: "More →", centred: true) : Ends(low: "Less", high: "More")
+        }
+    }
+
     /// Every production scene from OORender, asset scenes first.
     static let scenes = SceneCatalog.descriptors
 

@@ -567,6 +567,23 @@ final class ShowSession: @preconcurrency ControlRouter {
         publishShow()
     }
 
+    /// Puts settings back to their defaults; with `reactions`, also removes their music reactions.
+    func resetParameters(_ params: [Param], reactions: Bool = true) {
+        editLook { look in
+            for param in params {
+                look.scene.params[param.id] = nil
+                if reactions { look.scene.modSlots[param.id] = nil }
+            }
+        }
+    }
+
+    func isDefault(_ params: [Param], reactions: Bool = true) -> Bool {
+        let scene = working.preview.scene
+        return params.allSatisfy { param in
+            abs(parameter(param) - param.default) < 0.0005 && (!reactions || (scene.modSlots[param.id] ?? []).isEmpty)
+        }
+    }
+
     func parameter(_ parameter: Param) -> Float {
         working.preview.scene.params[parameter.id]?.scalar ?? parameter.default
     }
