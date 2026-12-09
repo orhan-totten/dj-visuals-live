@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "OORender", targets: ["OORender"])],
     dependencies: [.package(path: "../OOCore")],
     targets: [
-        .target(name: "OORender", dependencies: ["OOCore"]),
-        .testTarget(name: "OORenderTests", dependencies: ["OORender"]),
+        .target(name: "OORender", dependencies: ["OOCore"], resources: [.copy("Shaders")]),
+        .testTarget(name: "OORenderTests", dependencies: ["OORender"], resources: [.copy("Goldens")]),
     ]
 )
