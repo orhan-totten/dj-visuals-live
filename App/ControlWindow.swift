@@ -871,9 +871,18 @@ private struct OutputPanel: View {
                 Toggle(config.name, isOn: Binding(get: { session.activeOutputs.contains(config.id) },
                                                    set: { session.setOutput($0, id: config.id) }))
                 Spacer()
+                Toggle("Full screen", isOn: Binding(get: { config.fullscreen }, set: { on in
+                    var updated = config
+                    updated.fullscreen = on
+                    session.updateOutput(updated)
+                }))
+                .toggleStyle(.checkbox).controlSize(.small)
+                .disabled(!session.activeOutputs.contains(config.id))
                 Button("Identify") { session.identifyOutput(config.id) }.controlSize(.small)
             }
         }
+        Text("Turn on a screen to send the show there. A windowed output can be dragged onto another screen, which it then fills. Double-click it or press F to switch full screen; Esc leaves it.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Button("Toggle output (O)") { session.toggleOutput() }
         Picker("Frame rate", selection: Binding(get: { session.settings.frameRate },
                                                 set: { session.setFrameRate($0) })) {

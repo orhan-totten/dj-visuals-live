@@ -55,6 +55,7 @@ final class ShowSession: @preconcurrency ControlRouter {
     var finalizingRecording = false
     var connectedDisplays: [OutputDisplay] = []
     var outputConfigs: [OutputConfiguration] = []
+    @ObservationIgnored private var started = false
     var activeOutputs: Set<String> = []
     var availableAudio: [AudioInput] = [SimulatorInput.source, SimulatorInput.none]
     var detectedSerato = false
@@ -176,6 +177,7 @@ final class ShowSession: @preconcurrency ControlRouter {
             }
         })
         outputs = OutputWindowController(makeSurface: { [weak self] in self?.outputView($0) ?? NSView() })
+        outputs?.onMovedToDisplay = { [weak self] from, to in self?.moveOutput(from: from, to: to) }
         outputs?.onFullscreenChanged = { [weak self] id, fullscreen in
             guard let self, let index = self.outputConfigs.firstIndex(where: { $0.id == id }) else { return }
             self.outputConfigs[index].fullscreen = fullscreen
@@ -204,6 +206,15 @@ final class ShowSession: @preconcurrency ControlRouter {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil,
                                                queue: .main) { @Sendable [weak self] _ in
             MainActor.assumeIsolated { self?.autosave(cleanShutdown: true) }
+        }
+        // Screens and projectors come and go during a show: pick them up without a relaunch.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { @Sendable [weak self] _ in
+            MainActor.assumeIsolated {
+                // Before start() the control screen is unknown, and start() reads the displays itself.
+                guard let self, self.started else { return }
+                self.refreshDisplays()
+            }
         }
         controllerProfiles = (try? ControllerProfile.bundledProfiles()) ?? []
         if let rules = try? TrackRules.load(from: store.root.appending(path: "Rules.json")) { trackRules = rules }
@@ -418,7 +429,8 @@ final class ShowSession: @preconcurrency ControlRouter {
     }
 
     func start(controlWindow: NSWindow) {
-        guard layoutKey.isEmpty else { return }
+        guard !started else { return }
+        started = true
         controlWindow.tabbingMode = .disallowed
         controlScreenID = OutputWindowController.identifier(for: controlWindow.screen)
         refreshDisplays()
@@ -1230,6 +1242,7 @@ extension ShowSession {
     func refreshDisplays() {
         let displays = OutputWindowController.displays
         let key = displays.map(\.id).sorted().joined(separator: "|")
+        let previouslyConnected = Set(connectedDisplays.map(\.id))
         connectedDisplays = displays
         guard !key.isEmpty, key != layoutKey else { return }
         let hadLayout = !layoutKey.isEmpty
@@ -1239,12 +1252,29 @@ extension ShowSession {
         outputConfigs = displays.enumerated().map { index, display in
             existing?.outputs.first { $0.id == display.id }
                 ?? outputConfigs.first { $0.id == display.id }
-                ?? OutputConfiguration(displayID: display.id, name: index == 0 ? "Main" : display.name)
+                ?? {
+                    // Any screen but the one the controls are on is for the audience: fill it.
+                    var config = OutputConfiguration(displayID: display.id, name: index == 0 ? "Main" : display.name)
+                    config.fullscreen = display.id != controlScreenID
+                    return config
+                }()
         }
         if let existing {
             activeOutputs = existing.active
         } else if hadLayout {
             activeOutputs.formIntersection(displays.map(\.id))
+            // A screen or projector was just plugged in and the output is only a window beside the
+            // controls: send it to the new screen, full screen.
+            let added = displays.map(\.id).filter { !previouslyConnected.contains($0) && $0 != controlScreenID }
+            let onlyBesideControls = activeOutputs.allSatisfy { id in
+                id == controlScreenID && outputConfigs.first { $0.id == id }?.fullscreen != true
+            }
+            if let newScreen = added.first, onlyBesideControls,
+               let index = outputConfigs.firstIndex(where: { $0.id == newScreen }) {
+                outputConfigs[index].fullscreen = true
+                activeOutputs = [newScreen]
+                notice = "Output moved to \(displays.first { $0.id == newScreen }?.name ?? "the new screen")"
+            }
         } else if let initial = OutputWindowController.defaultConfiguration(
             controlScreen: NSScreen.screens.first { OutputWindowController.identifier(for: $0) == controlScreenID }
         ) {
@@ -1283,6 +1313,26 @@ extension ShowSession {
     func updateOutput(_ config: OutputConfiguration) {
         guard let index = outputConfigs.firstIndex(where: { $0.id == config.id }) else { return }
         outputConfigs[index] = config
+        reconcileOutputs()
+    }
+
+    /// A windowed output was dragged onto another screen: show it there, full screen, with the same
+    /// settings (what it shows, aspect, resolution).
+    func moveOutput(from: String, to: String) {
+        guard let source = outputConfigs.first(where: { $0.id == from }),
+              let index = outputConfigs.firstIndex(where: { $0.id == to }) else { return }
+        var moved = OutputConfiguration(displayID: to, name: outputConfigs[index].name)
+        moved.resolution = source.resolution
+        moved.customWidth = source.customWidth
+        moved.customHeight = source.customHeight
+        moved.aspect = source.aspect
+        moved.assignment = source.assignment
+        moved.syphon = source.syphon
+        moved.fullscreen = true
+        outputConfigs[index] = moved
+        activeOutputs.remove(from)
+        activeOutputs.insert(to)
+        notice = "Output moved to \(moved.name)"
         reconcileOutputs()
     }
 

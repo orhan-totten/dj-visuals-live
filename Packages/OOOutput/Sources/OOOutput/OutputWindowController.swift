@@ -14,6 +14,8 @@ public final class OutputWindowController: OutputWindows {
     private var entries: [String: Entry] = [:]
     private let sleepAssertion = DisplaySleepAssertion()
     public var onFullscreenChanged: ((String, Bool) -> Void)?
+    /// A windowed output was dragged onto another display: (display it was on, display it is on now).
+    public var onMovedToDisplay: ((String, String) -> Void)?
 
     public init(makeSurface: @escaping (OutputConfiguration) -> NSView) {
         makeContent = makeSurface
@@ -95,6 +97,10 @@ public final class OutputWindowController: OutputWindows {
             self?.entries[id]?.configuration.fullscreen = fullscreen
             self?.onFullscreenChanged?(id, fullscreen)
         }
+        output.onDragEnded = { [weak self, weak output] in
+            guard let newID = Self.identifier(for: output?.screen), newID != id else { return }
+            self?.onMovedToDisplay?(id, newID)
+        }
         entries[id] = Entry(window: output, surface: surface, configuration: configuration)
         output.orderFront(nil)
         sleepAssertion.update(active: true)
@@ -152,6 +158,7 @@ enum OutputPlacement {
 private final class OutputWindow: NSWindow {
     private var isOutputFullscreen = false
     var onFullscreenChanged: ((Bool) -> Void)?
+    var onDragEnded: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
 
@@ -176,6 +183,12 @@ private final class OutputWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .leftMouseDown && event.clickCount == 2, let screen {
             changeFullscreen(!isOutputFullscreen, on: screen)
+            return
+        }
+        // Borderless, so there is no title bar: dragging anywhere on a windowed output moves it.
+        if event.type == .leftMouseDown && event.clickCount == 1 && !isOutputFullscreen {
+            performDrag(with: event)
+            onDragEnded?()
             return
         }
         super.sendEvent(event)
