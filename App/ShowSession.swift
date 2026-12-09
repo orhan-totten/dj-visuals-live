@@ -534,7 +534,9 @@ final class ShowSession: @preconcurrency ControlRouter {
             }
         }
         let simulated = currentAudio == SimulatorInput.source.id || currentAudio == SimulatorInput.none.id
-        simulator.configure(enabled: currentAudio == SimulatorInput.source.id, gain: settings.gain, autoGain: settings.autoGain)
+        simulator.configure(enabled: currentAudio == SimulatorInput.source.id,
+                            silent: currentAudio == SimulatorInput.none.id,
+                            gain: settings.gain, autoGain: settings.autoGain)
         // Only one producer may publish audio features: the simulator or live analysis.
         if let analysis {
             analysis.settings = analysisSettings

@@ -202,7 +202,7 @@ final class ShowRenderer: @unchecked Sendable {
         if state.cues.freeze && freeze == nil { freeze = previousBase }
         if !state.cues.freeze { freeze = nil }
 
-        let beat = input.tempo?.value.beat ?? now.seconds * 2
+        let beat = input.tempo == nil ? now.seconds * 2 : beatPosition(at: now)
         let tempo = min(300, max(30, input.tempo?.value.bpm ?? 120))
         let subdivision = state.policy == .off ? 4.0 : min(2, floor(150 / tempo))
         let strobe = state.cues.strobe && (beat * max(1, subdivision)).truncatingRemainder(dividingBy: 1) < 0.32
@@ -345,6 +345,14 @@ final class ShowRenderer: @unchecked Sendable {
         return assets
     }
 
+    /// Tempo arrives at ~30 Hz; carry the beat forward to this frame's time so beat-synced motion is smooth.
+    private func beatPosition(at time: SignalTime) -> Double {
+        guard let tempo = input.tempo, tempo.value.source != .unavailable, tempo.value.bpm.isFinite,
+              tempo.value.bpm > 0 else { return input.tempo?.value.beat ?? 0 }
+        let ahead = min(0.25, max(0, time.seconds - tempo.timestamp.seconds))
+        return tempo.value.beat + ahead * tempo.value.bpm / 60
+    }
+
     private var controllerValues: [String: Float] { exchange.controllers.withLock { $0 } }
 
     private func encodeLook(_ look: Look, graph: LookGraph, mod: ModulationMatrix, assets: [AssetID: OutputFrame], at time: SignalTime,
@@ -359,7 +367,7 @@ final class ShowRenderer: @unchecked Sendable {
                                     decks: sample.decks, event: sample.event)
         }
         let context = FrameContext(signals: sample, params: params, time: time,
-                                   beat: input.tempo?.value.beat ?? 0, palette: look.palette,
+                                   beat: beatPosition(at: time), palette: look.palette,
                                    assets: assets.mapValues(\.texture))
         graph.encode(look, params: params, context: context, into: commands, target: frame.texture)
     }

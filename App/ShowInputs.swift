@@ -67,7 +67,11 @@ final class SimulatorInput: Sendable {
     static let none = AudioInput(id: "off", name: "No input", kind: .device)
 
     private struct Config {
+        /// The simulator is the selected source: publish its pulse and its tempo.
         var enabled = true
+        /// "No input" is selected: publish silence so meters and scenes settle. When a real
+        /// input is selected neither flag is set and the simulator publishes nothing at all.
+        var silent = false
         var gain: Float = 1
         var autoGain = false
     }
@@ -82,7 +86,8 @@ final class SimulatorInput: Sendable {
         timer.setEventHandler { @Sendable [config] in
             let now = SignalTime.now
             let config = config.withLock { $0 }
-            signals.publish(tempo: clock.sample(at: now))
+            guard config.enabled || config.silent else { return }
+            if config.enabled { signals.publish(tempo: clock.sample(at: now)) }
             var audio = AudioFeatures()
             if config.enabled {
                 let kick = pulse.sample(at: now).value.kick
@@ -103,8 +108,8 @@ final class SimulatorInput: Sendable {
         timer.resume()
     }
 
-    func configure(enabled: Bool, gain: Float, autoGain: Bool) {
-        config.withLock { $0 = Config(enabled: enabled, gain: gain, autoGain: autoGain) }
+    func configure(enabled: Bool, silent: Bool = false, gain: Float, autoGain: Bool) {
+        config.withLock { $0 = Config(enabled: enabled, silent: silent, gain: gain, autoGain: autoGain) }
     }
 
     deinit { timer.cancel() }
