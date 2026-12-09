@@ -188,3 +188,13 @@ public struct ControllerMapper: Sendable {
         return ControllerInput(binding.target, value: 0)
     }
 }
+
+public extension ControllerProfile {
+    /// Whether a CoreMIDI source name belongs to this profile's controller: "DDJ-FLX4" matches
+    /// profile "ddj-flx4". Case, spaces and punctuation are ignored.
+    func matches(deviceName: String) -> Bool {
+        let squash = { (text: String) in text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let key = squash(id)
+        return !key.isEmpty && squash(deviceName).contains(key)
+    }
+}

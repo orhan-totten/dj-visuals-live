@@ -211,6 +211,18 @@ final class MIDIInput {
         }
     }
 
+    /// Display names of the connected MIDI sources, for matching controller profiles.
+    static func sourceNames() -> [String] {
+        (0..<MIDIGetNumberOfSources()).compactMap { index in
+            let source = MIDIGetSource(index)
+            guard source != 0 else { return nil }
+            var name: Unmanaged<CFString>?
+            guard MIDIObjectGetStringProperty(source, kMIDIPropertyDisplayName, &name) == noErr,
+                  let value = name?.takeRetainedValue() else { return nil }
+            return value as String
+        }
+    }
+
     func refreshSources() {
         guard port != 0 else { return }
         let sources = Set((0..<MIDIGetNumberOfSources()).map { MIDIGetSource($0) }.filter { $0 != 0 })

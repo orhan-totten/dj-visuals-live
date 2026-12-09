@@ -37,6 +37,15 @@ struct ShowSettings: Codable, Equatable, Sendable {
     var recordingFolder: URL?
     var completedOnboarding = false
     var programChangeChannel = 1
+    /// "auto" (match the connected device), "learned" (crossfader/faders learned by hand) or a profile ID.
+    var controllerProfile = "auto"
+    var autoPilot = AutoPilotSettings()
+}
+
+struct AutoPilotSettings: Codable, Equatable, Sendable {
+    var mode: AutoPilotMode = .off
+    var pool: PresetPool = .shuffleScenes
+    var energyAware = true
 }
 
 struct Banks: Codable, Equatable, Sendable {
@@ -163,5 +172,7 @@ extension ShowSettings {
         recordingFolder = try values.decodeIfPresent(URL.self, forKey: .recordingFolder)
         completedOnboarding = try values.decodeIfPresent(Bool.self, forKey: .completedOnboarding) ?? completedOnboarding
         programChangeChannel = min(16, max(1, try values.decodeIfPresent(Int.self, forKey: .programChangeChannel) ?? programChangeChannel))
+        controllerProfile = try values.decodeIfPresent(String.self, forKey: .controllerProfile) ?? controllerProfile
+        autoPilot = (try? values.decodeIfPresent(AutoPilotSettings.self, forKey: .autoPilot)) ?? autoPilot
     }
 }

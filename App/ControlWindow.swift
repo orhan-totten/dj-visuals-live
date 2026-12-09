@@ -411,7 +411,7 @@ private struct Inspector: View {
     var body: some View {
         VStack(spacing: 0) {
             Picker("", selection: $tab) {
-                ForEach(["Tune", "FX", "Look", "Input", "Output"], id: \.self) { Text($0) }
+                ForEach(["Tune", "FX", "Look", "Auto", "Input", "Output"], id: \.self) { Text($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -422,6 +422,7 @@ private struct Inspector: View {
                     case "Tune": tune
                     case "FX": ForEach(ShowCatalog.fx, id: \.id) { ParamSlider(session: session, param: $0) }
                     case "Look": look
+                    case "Auto": AutoPanel(session: session)
                     case "Input": InputPanel(session: session)
                     default: OutputPanel(session: session)
                     }
@@ -498,6 +499,23 @@ private struct InputPanel: View {
     @Bindable var session: ShowSession
 
     var body: some View {
+        Text("DJ controller").font(.headline)
+        Picker("Profile", selection: Binding(get: { session.settings.controllerProfile },
+                                             set: { session.setControllerProfile($0) })) {
+            Text("Auto-detect").tag("auto")
+            Text("Learned faders").tag("learned")
+            Divider()
+            ForEach(session.controllerProfiles, id: \.id) { Text($0.name).tag($0.id) }
+        }
+        if let profile = session.activeProfile {
+            Label("\(profile.name)\(profile.verification == .unverified ? " · mapping not yet verified on hardware" : "")",
+                  systemImage: "dial.medium").font(.caption)
+        } else if session.settings.controllerProfile == "auto" {
+            Text(session.midiDevices.isEmpty ? "No MIDI devices connected." : "No profile for: \(session.midiDevices.joined(separator: ", "))")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        DeckMeters(decks: session.scope.decks?.value ?? DeckState(), live: session.liveDeck)
+        Divider()
         Text("Audio").font(.headline)
         Picker("Source", selection: Binding(get: { session.settings.audioSource }, set: { id in
             session.settings.audioSource = id
@@ -749,6 +767,11 @@ private struct StatusBar: View {
             }
             deck("A", session.trackA)
             deck("B", session.trackB)
+            if let live = session.liveDeck { Text("LIVE \(live == .a ? "A" : "B")").foregroundStyle(.green) }
+            if session.settings.autoPilot.mode != .off {
+                Label(session.autoPilotQueued ? "AUTO · next downbeat" : "AUTO", systemImage: "arrow.triangle.2.circlepath")
+                    .foregroundStyle(.cyan)
+            }
             Spacer()
             Text(audio.map { String(format: "in %.0f dB", $0.rmsDBFS) } ?? "no input").monospacedDigit()
             Text("\(session.health.framesPerSecond) fps").monospacedDigit()
@@ -824,4 +847,147 @@ private struct WindowReader: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+// MARK: - Auto-pilot and track rules
+
+private struct AutoPanel: View {
+    let session: ShowSession
+    @State private var timerSeconds = 60.0
+
+    private enum ModeChoice: Hashable { case off, bars(Int), timer, trackChange, drop }
+    private enum PoolChoice: Hashable { case shuffle, favourites, bank(Int), factory, user, tagged(String) }
+
+    var body: some View {
+        let settings = session.settings.autoPilot
+        Text("Auto-pilot").font(.headline)
+        Text("Changes Program on its own, landing on the downbeat. Preview is left alone.")
+            .font(.caption).foregroundStyle(.secondary)
+        Picker("Change", selection: Binding(get: { modeChoice(settings.mode) }, set: { setMode($0) })) {
+            Text("Off").tag(ModeChoice.off)
+            ForEach(AutoPilotMode.Bars.allCases, id: \.self) { Text("Every \($0.rawValue) bars").tag(ModeChoice.bars($0.rawValue)) }
+            Text("On a timer").tag(ModeChoice.timer)
+            Text("On track change").tag(ModeChoice.trackChange)
+            Text("On drop").tag(ModeChoice.drop)
+        }
+        if case .timer(let seconds) = settings.mode {
+            LabeledContent("Every \(Self.duration(seconds))") {
+                Slider(value: Binding(get: { log(seconds) }, set: { value in
+                    let next = exp(value).rounded()
+                    timerSeconds = next
+                    session.setAutoPilot { $0.mode = .timer(next) }
+                }), in: log(5)...log(1_800))
+            }
+        }
+        Picker("From", selection: Binding(get: { poolChoice(settings.pool) }, set: { setPool($0) })) {
+            Text("Shuffle scenes").tag(PoolChoice.shuffle)
+            Text("Favourite presets").tag(PoolChoice.favourites)
+            Text("Factory presets").tag(PoolChoice.factory)
+            Text("My presets").tag(PoolChoice.user)
+            ForEach(0..<PresetBank.count, id: \.self) { Text("Bank \($0 + 1)").tag(PoolChoice.bank($0 + 1)) }
+            ForEach(tags, id: \.self) { Text("Tagged \"\($0)\"").tag(PoolChoice.tagged($0)) }
+        }
+        Toggle("Match the energy of the music", isOn: Binding(get: { settings.energyAware },
+                                                              set: { value in session.setAutoPilot { $0.energyAware = value } }))
+            .help("Breakdowns pick calm looks, drops pick high-energy looks")
+        Toggle("Keep my media and logo", isOn: Binding(get: { session.lockAssets }, set: { session.lockAssets = $0 }))
+        Divider()
+        Text("Track rules").font(.headline)
+        Text("\(session.trackRules.rules.count) rule\(session.trackRules.rules.count == 1 ? "" : "s"). "
+             + "A rule fires when its track goes live.").font(.caption).foregroundStyle(.secondary)
+        if let track = session.liveTrack {
+            Text("Live: \(track.artist) – \(track.title)").font(.caption).lineLimit(2)
+        }
+        Button("Tag live track with current look") { session.tagLiveTrackWithCurrentLook() }
+            .disabled(session.liveTrack == nil || session.working.selectedPreset == nil)
+    }
+
+    private var tags: [String] {
+        Array(Set(session.presets.flatMap(\.tags))).sorted()
+    }
+
+    private func modeChoice(_ mode: AutoPilotMode) -> ModeChoice {
+        switch mode {
+        case .off: .off
+        case .bars(let bars): .bars(bars.rawValue)
+        case .timer: .timer
+        case .trackChange: .trackChange
+        case .drop: .drop
+        }
+    }
+
+    private func setMode(_ choice: ModeChoice) {
+        let mode: AutoPilotMode = switch choice {
+        case .off: .off
+        case .bars(let bars): .bars(AutoPilotMode.Bars(rawValue: bars) ?? .eight)
+        case .timer: .timer(timerSeconds)
+        case .trackChange: .trackChange
+        case .drop: .drop
+        }
+        session.setAutoPilot { $0.mode = mode }
+    }
+
+    private func poolChoice(_ pool: PresetPool) -> PoolChoice {
+        switch pool {
+        case .shuffleScenes: .shuffle
+        case .favourites: .favourites
+        case .bank(let bank): .bank(bank)
+        case .folder(let folder): folder == "Factory" ? .factory : .user
+        case .tagged(let tag): .tagged(tag)
+        }
+    }
+
+    private func setPool(_ choice: PoolChoice) {
+        let pool: PresetPool = switch choice {
+        case .shuffle: .shuffleScenes
+        case .favourites: .favourites
+        case .bank(let bank): .bank(bank)
+        case .factory: .folder("Factory")
+        case .user: .folder("User")
+        case .tagged(let tag): .tagged(tag)
+        }
+        session.setAutoPilot { $0.pool = pool }
+    }
+
+    private static func duration(_ seconds: Double) -> String {
+        seconds < 60 ? "\(Int(seconds)) s" : String(format: "%.1f min", seconds / 60)
+    }
+}
+
+private struct DeckMeters: View {
+    let decks: DeckState
+    let live: DeckID?
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 10) {
+            channel("A", decks.a, live == .a)
+            VStack(spacing: 2) {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.gray.opacity(0.3)).frame(height: 4)
+                        Circle().fill(.white).frame(width: 10, height: 10)
+                            .offset(x: (proxy.size.width - 10) * CGFloat(min(1, max(0, decks.crossfader))))
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+                .frame(height: 14)
+                Text("X-fade").font(.system(size: 8))
+            }
+            channel("B", decks.b, live == .b)
+        }
+        .frame(height: 64)
+    }
+
+    private func channel(_ name: String, _ deck: DeckState.Channel, _ isLive: Bool) -> some View {
+        VStack(spacing: 2) {
+            GeometryReader { proxy in
+                VStack { Spacer(minLength: 0)
+                    Rectangle().fill(isLive ? Color.green : Color.gray)
+                        .frame(height: proxy.size.height * CGFloat(min(1, max(0, deck.fader))))
+                }
+            }
+            .frame(width: 14)
+            Text(name).font(.caption2.bold()).foregroundStyle(isLive ? .green : .secondary)
+        }
+    }
 }

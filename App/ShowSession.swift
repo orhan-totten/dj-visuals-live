@@ -59,6 +59,13 @@ final class ShowSession: @preconcurrency ControlRouter {
     var trackA: SeratoTrack?
     var trackB: SeratoTrack?
     var lockedParameters: Set<ParamID> = []
+    /// Bundled controller profiles (OOSerato) and the one currently driving deck state.
+    var controllerProfiles: [ControllerProfile] = []
+    var activeProfile: ControllerProfile?
+    var midiDevices: [String] = []
+    var liveDeck: DeckID?
+    var autoPilotQueued = false
+    var trackRules = TrackRules()
     var lockAssets = false
 
     @ObservationIgnored private let assetLibrary: AppAssetLibrary?
@@ -92,6 +99,8 @@ final class ShowSession: @preconcurrency ControlRouter {
     @ObservationIgnored private var lastWrite = SignalTime.now
     @ObservationIgnored private var lastMetadata = SignalTime(nanoseconds: 0)
     @ObservationIgnored private var listingAudio = false
+    @ObservationIgnored private var autoPilot = AutoPilot()
+    @ObservationIgnored private var lastDrop: SignalSample<SignalEvent>?
     @ObservationIgnored private var appWatchers: [any NSObjectProtocol] = []
     @ObservationIgnored private var currentAudio: String?
     @ObservationIgnored private var recordingOutput: String?
@@ -156,7 +165,10 @@ final class ShowSession: @preconcurrency ControlRouter {
         midi = MIDIInput(onMessage: { @Sendable [weak self] message in
             Task { @MainActor in self?.receiveMIDI(message) }
         }, onDevicesChanged: { @Sendable [weak self] in
-            Task { @MainActor in self?.midi?.refreshSources() }
+            Task { @MainActor in
+                self?.midi?.refreshSources()
+                self?.applyControllerProfile()
+            }
         })
         outputs = OutputWindowController(makeSurface: { [weak self] in self?.outputView($0) ?? NSView() })
         outputs?.onFullscreenChanged = { [weak self] id, fullscreen in
@@ -181,6 +193,10 @@ final class ShowSession: @preconcurrency ControlRouter {
             settings.audioSource = "serato"
         }
         watchApplications()
+        controllerProfiles = (try? ControllerProfile.bundledProfiles()) ?? []
+        if let rules = try? TrackRules.load(from: store.root.appending(path: "Rules.json")) { trackRules = rules }
+        applyControllerProfile()
+        configureAutoPilot()
         refreshInputs()
         configureAudio()
         publishShow()
@@ -194,11 +210,178 @@ final class ShowSession: @preconcurrency ControlRouter {
     }
 
     private func receiveSerato(_ event: SignalSample<SeratoEvent>) {
-        if case .trackChanged(let deck, _) = event.value {
+        switch event.value {
+        case .trackChanged(let deck, _):
             signals.publish(event: SignalSample(SignalEvent(.trackChanged, deck: deck), at: event.timestamp))
+            // Without a controller there is no live-deck signal, so a newly loaded track is the cue.
+            if activeProfile == nil { autoPilot.receive(.trackChanged, at: event.timestamp) }
+        case .trackLive(let track):
+            autoPilot.receive(.trackChanged, at: event.timestamp)
+            applyTrackRules(for: track)
+        case .liveDeckChanged(let deck):
+            if liveDeck != deck { liveDeck = deck }
+        default:
+            break
         }
+        publishDeckState()
         trackA = serato?.nowPlaying(on: .a)
         trackB = serato?.nowPlaying(on: .b)
+    }
+
+    // MARK: Controller profiles
+
+    /// Picks the profile from settings: a profile ID, "learned", or "auto" (match a connected device name).
+    func applyControllerProfile() {
+        let names = MIDIInput.sourceNames()
+        if names != midiDevices { midiDevices = names }
+        let profile: ControllerProfile?
+        switch settings.controllerProfile {
+        case "learned": profile = nil
+        case "auto": profile = controllerProfiles.first { profile in names.contains(where: profile.matches(deviceName:)) }
+        case let id: profile = controllerProfiles.first { $0.id == id }
+        }
+        guard profile != activeProfile else { return }
+        activeProfile = profile
+        (serato as? LiveSeratoBridge)?.setControllerProfile(profile)
+        if let profile { notice = "Controller · \(profile.name)" }
+        publishDeckState()
+    }
+
+    func setControllerProfile(_ id: String) {
+        settings.controllerProfile = id
+        applyControllerProfile()
+    }
+
+    /// One deck-state source reaches the visuals: the profile's full deck model, or the learned faders.
+    private func publishDeckState() {
+        if activeProfile != nil, let bridge = serato as? LiveSeratoBridge {
+            let state = bridge.model.state
+            if liveDeck != state.liveDeck { liveDeck = state.liveDeck }
+            signals.publish(decks: SignalSample(state, at: .now))
+        } else {
+            if liveDeck != controllerState.liveDeck { liveDeck = controllerState.liveDeck }
+            signals.publish(decks: SignalSample(controllerState, at: .now))
+        }
+    }
+
+    // MARK: Auto-pilot and track rules
+
+    func configureAutoPilot() {
+        autoPilot.mode = settings.autoPilot.mode
+        autoPilot.pool = settings.autoPilot.pool
+        autoPilot.energyAware = settings.autoPilot.energyAware
+        autoPilotQueued = autoPilot.isQueued
+    }
+
+    func setAutoPilot(_ change: (inout AutoPilotSettings) -> Void) {
+        change(&settings.autoPilot)
+        configureAutoPilot()
+    }
+
+    private func tickAutomation(at now: SignalTime) {
+        let tempo = scope.tempo?.value
+        let hasBeat = tempo.map { $0.source != .unavailable } ?? false
+        if hasBeat, let tempo, let bridge = serato as? LiveSeratoBridge { bridge.advance(toBeat: tempo.beat, at: now) }
+        if let drop = signals.latestEvent(.drop, previous: lastDrop), drop.timestamp != lastDrop?.timestamp {
+            if lastDrop != nil { autoPilot.receive(.drop, at: drop.timestamp) }
+            lastDrop = drop
+        }
+        let fire = autoPilot.tick(at: now, bar: hasBeat ? tempo?.bar : nil, barPhase: hasBeat ? tempo?.barPhase : nil)
+        if autoPilotQueued != autoPilot.isQueued { autoPilotQueued = autoPilot.isQueued }
+        if fire { runAutoPilot() }
+    }
+
+    private func runAutoPilot() {
+        var random = SystemRandomNumberGenerator()
+        if case .shuffleScenes = autoPilot.pool {
+            let utility: Set<String> = ["black", "solid", "strobe", "meters"]
+            let needsMedia: Set<String> = ["canvas", "canvas-filter", "deck-split"]
+            let scenes = ShowCatalog.scenes.filter { !utility.contains($0.id) && (!needsMedia.contains($0.id) || hasCanvas) }
+            guard let scene = autoPilot.chooseScene(scenes, current: working.program.scene.sceneID, using: &random) else { return }
+            var look = working.program
+            let shared = Set((ShowCatalog.macros + ShowCatalog.fx).map(\.id))
+            look.scene.sceneID = scene.id
+            look.scene.mode = scene.modes.first
+            look.scene.params = look.scene.params.filter { shared.contains($0.key) }
+            look.scene.modSlots = look.scene.modSlots.filter { shared.contains($0.key) }
+            if !lockAssets, let palette = ShowCatalog.palettes.randomElement(using: &random) { look.palette = palette.colors }
+            sendToProgram(look, label: scene.name)
+        } else {
+            let library = PresetLibrary(entries: presets.map { preset in
+                let factory = ShowCatalog.factory.contains { $0.id == preset.id }
+                return PresetEntry(preset, folder: factory ? "Factory" : "User", isFactory: factory)
+            })
+            var presetBanks = PresetBanks()
+            for (slot, id) in banks.slots { presetBanks[slot: slot] = id }
+            guard let id = autoPilot.choosePreset(library: library, banks: presetBanks, current: working.selectedPreset,
+                                                  audio: scope.audio?.value, using: &random),
+                  let preset = presets.first(where: { $0.id == id }) else { return }
+            sendToProgram(applyingLocks(preset.look, over: working.program), label: preset.name)
+        }
+    }
+
+    private var hasCanvas: Bool { working.program.scene.assets["source"] != nil }
+
+    /// Automation changes what the room sees directly, with the normal Take morph; Preview is left alone.
+    private func sendToProgram(_ look: Look, label: String) {
+        working.program = look
+        working.savedProgram = look
+        if settings.liveEdit { working.preview = look }
+        cues.panicAt = nil
+        takeAt = .now
+        notice = "Auto · \(label)"
+        publishShow()
+    }
+
+    private func applyTrackRules(for track: SeratoTrack) {
+        var random = SystemRandomNumberGenerator()
+        for result in trackRules.evaluate(track) {
+            switch result {
+            case .loadPreset(let id):
+                if let preset = presets.first(where: { $0.id == id }) {
+                    sendToProgram(applyingLocks(preset.look, over: working.program), label: preset.name)
+                }
+            case .loadTaggedPreset(let tag):
+                if let preset = presets.filter({ $0.tags.contains(tag) }).randomElement(using: &random) {
+                    sendToProgram(applyingLocks(preset.look, over: working.program), label: preset.name)
+                }
+            case .setPool(let pool):
+                setAutoPilot { $0.pool = pool }
+            case .setCanvasSource(let asset):
+                var look = working.program
+                look.scene.assets["source"] = asset
+                sendToProgram(look, label: track.title)
+            }
+        }
+    }
+
+    /// The live deck's track (or deck A's) as Serato reports it.
+    var liveTrack: SeratoTrack? { liveDeck == .b ? trackB ?? trackA : trackA ?? trackB }
+
+    /// Writes a rule: when this title + artist goes live again, load the selected preset.
+    func tagLiveTrackWithCurrentLook() {
+        guard let track = liveTrack else { notice = "No track is playing"; return }
+        guard let preset = working.selectedPreset else { notice = "Load or save a preset first"; return }
+        if trackRules.tag(track, with: preset) {
+            do {
+                try trackRules.save(to: store.root.appending(path: "Rules.json"))
+                notice = "Tagged \(track.title) → \(selectedPreset?.name ?? "look")"
+            } catch { report("Rules · \(error.localizedDescription)") }
+        }
+    }
+
+    func applyingLocks(_ new: Look, over old: Look) -> Look {
+        var look = new
+        for id in lockedParameters {
+            look.scene.params[id] = old.scene.params[id]
+            look.scene.modSlots[id] = old.scene.modSlots[id]
+        }
+        if lockAssets {
+            look.scene.assets = old.scene.assets
+            look.overlays = old.overlays
+            if let oldLayer = old.layer { look.layer?.scene.assets = oldLayer.scene.assets }
+        }
+        return look
     }
 
     private var analysisSettings: AudioAnalysisSettings {
@@ -253,6 +436,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         if scope.tempo?.value != tempo.sample(at: now).value, !(tempo is SimulatorClock) {
             signals.publish(tempo: tempo.sample(at: now))
         }
+        tickAutomation(at: now)
         let current = exchange.health.withLock { $0 }
         if current != health { health = current }
         if let error = current.error, !problems.contains(error) { report(error) }
@@ -390,19 +574,7 @@ final class ShowSession: @preconcurrency ControlRouter {
     }
 
     func load(_ preset: Preset) {
-        editLook { look in
-            let old = look
-            look = preset.look
-            for id in lockedParameters {
-                look.scene.params[id] = old.scene.params[id]
-                look.scene.modSlots[id] = old.scene.modSlots[id]
-            }
-            if lockAssets {
-                look.scene.assets = old.scene.assets
-                look.overlays = old.overlays
-                if let oldLayer = old.layer { look.layer?.scene.assets = oldLayer.scene.assets }
-            }
-        }
+        editLook { look in look = applyingLocks(preset.look, over: look) }
         working.selectedPreset = preset.id
     }
 
@@ -726,6 +898,7 @@ extension ShowSession {
 
     private func receiveMIDI(_ original: MIDIMessage) {
         serato?.consumeControllerMessage(original.bytes, at: .now)
+        if activeProfile != nil { publishDeckState() }
         guard let message = decodeNRPN(original) else { return }
         if controllerLearning, message.address.kind == .cc { pendingControllerMessage = message }
         if message.address.kind == .cc {
@@ -836,7 +1009,7 @@ extension ShowSession {
         controllerState.liveDeck = a + b < 0.02 ? nil : a >= b ? .a : .b
         controllerState.transitionActive = a > 0.02 && b > 0.02
         controllerState.mixPosition = a + b > 0.02 ? b / (a + b) : controllerState.crossfader
-        if serato == nil { signals.publish(decks: SignalSample(controllerState, at: .now)) }
+        if activeProfile == nil { publishDeckState() }
     }
 }
 

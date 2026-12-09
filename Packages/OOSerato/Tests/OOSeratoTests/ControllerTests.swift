@@ -129,3 +129,15 @@ private func control(_ control: ControllerControl, _ deck: DeckID?, _ value: Flo
 private func update(_ track: SeratoTrack, row: UInt32) -> SessionUpdate {
     SessionUpdate(file: URL(fileURLWithPath: "/1.session"), entry: SessionEntry(row: row, track: track))
 }
+
+@Test func profilesMatchTheirCoreMIDIDeviceNames() throws {
+    let profiles = try ControllerProfile.bundledProfiles()
+    func match(_ name: String) -> String? { profiles.first { $0.matches(deviceName: name) }?.id }
+    #expect(match("DDJ-FLX4") == "ddj-flx4")
+    #expect(match("Pioneer DDJ-1000SRT MIDI") == "ddj-1000srt")
+    #expect(match("Rane ONE") == "rane-one")
+    #expect(match("Numark Mixtrack Pro FX") == "mixtrack-pro-fx")
+    #expect(match("DDJ-SB3") == "ddj-sb3")
+    #expect(match("IAC Driver Bus 1") == nil)
+    #expect(match("Launchpad Mini") == nil)
+}
