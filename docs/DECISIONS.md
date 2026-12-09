@@ -88,3 +88,6 @@ Now:
 
 ## Denon DJ MC7000 profile
 MIDI addresses come from the published Mixxx mapping (Denon-MC7000.midi.xml): mixer CCs on channels 1–2 (fader 0x1C, EQ 0x17–0x19, filter 0x1A, pitch MSB 0x09), crossfader CC 0x08 on channel 16, play note 0x00, pads notes 0x14–0x1B on channels 5–6, load notes 0x02/0x03 on channel 16. Only mixer channels 1 and 2 drive decks A and B, because the deck model has two decks. Marked unverified until tried on hardware.
+
+## Custom 3D models
+Models import through Model I/O (USDZ, USD/USDA/USDC, OBJ, STL, PLY, Alembic), so no third-party parser is needed; glTF/GLB is not read by Model I/O and users convert it to USDZ first. Import flattens every mesh in the file with its transforms into one triangle list, capped at 400k triangles to keep shatter/dust/voxel real time, and draws a flat-shaded Core Graphics thumbnail so import needs no GPU. A look stores the model in `scene.assets["model"]`; the session builds the GPU `ObjectMesh` on a background task and hands it to the renderer in `RenderState.meshes`, and `LookGraph` passes it to the existing Object scene, which falls back to its built-in shape until the mesh is ready. Materials and textures are not used: the Object scene colours the model from the look's palette so it matches the show.

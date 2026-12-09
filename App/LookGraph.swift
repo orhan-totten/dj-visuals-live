@@ -32,15 +32,17 @@ final class LookGraph {
     }
 
     /// `params` are the look's scene params after modulation.
-    func encode(_ look: Look, params: [ParamID: ParamValue], context: FrameContext,
+    func encode(_ look: Look, params: [ParamID: ParamValue], context: FrameContext, meshes: [AssetID: ObjectMesh] = [:],
                 into commands: any MTLCommandBuffer, target: any MTLTexture) {
         guard let a = scene(look.scene.sceneID, cached: &primary) else { return }
+        Self.applyModel(look.scene, to: a, meshes: meshes)
         let hasMedia = look.scene.assets[AssetSceneInput.source] != nil
         var sceneLook = look.scene
         sceneLook.params = params
         var render = RenderLook(a: RenderScene(a, look: sceneLook, bypassAutoExposure: hasMedia),
                                 palette: look.palette, effects: Self.effects(from: params))
         if let layerLook = look.layer, let b = scene(layerLook.scene.sceneID, cached: &layer) {
+            Self.applyModel(layerLook.scene, to: b, meshes: meshes)
             render.b = RenderScene(b, look: layerLook.scene)
             // Manual 0.5 puts the blend at full strength; the layer's opacity scales it.
             render.mix = .manual(0.5)
@@ -51,6 +53,12 @@ final class LookGraph {
         }
         graph.program = render
         graph.encode(context: context, into: commands, target: target)
+    }
+
+    /// Object scenes show the look's imported model, or their built-in shape while it loads or when none is set.
+    private static func applyModel(_ look: SceneLook, to scene: any VisualScene, meshes: [AssetID: ObjectMesh]) {
+        guard let object = scene as? ObjectScene else { return }
+        try? object.setMesh(look.assets[ShowSession.modelSlot].flatMap { meshes[$0] })
     }
 
     private func scene(_ id: String, cached: inout (id: String, scene: any VisualScene)?) -> (any VisualScene)? {

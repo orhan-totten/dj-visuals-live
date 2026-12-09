@@ -36,6 +36,8 @@ struct RenderState: Sendable {
     var assets: [AssetID: OutputFrame] = [:]
     /// Moving media; the renderer pulls a frame per tick.
     var players: [AssetID: MediaTexturePlayer] = [:]
+    /// 3D models prepared off the render queue.
+    var meshes: [AssetID: ObjectMesh] = [:]
     var outputs: [OutputTarget] = []
     var recording = false
     var recordingOutput: String?
@@ -198,9 +200,10 @@ final class ShowRenderer: @unchecked Sendable {
         let prior = transitionFrame
 
         var leases = [raw, program, preview]
-        encodeLook(state.program, graph: programGraph, mod: programMod, assets: assets, at: now, into: raw, commands: buffer,
-                   kickBoost: state.cues.kickBoost && panic == 1)
-        encodeLook(state.preview, graph: previewGraph, mod: previewMod, assets: assets, at: now, into: preview, commands: buffer)
+        encodeLook(state.program, graph: programGraph, mod: programMod, assets: assets, meshes: state.meshes, at: now,
+                   into: raw, commands: buffer, kickBoost: state.cues.kickBoost && panic == 1)
+        encodeLook(state.preview, graph: previewGraph, mod: previewMod, assets: assets, meshes: state.meshes, at: now,
+                   into: preview, commands: buffer)
         let previewShown = compositeEmblems(state.preview.overlays, over: preview, assets: assets,
                                             pool: previewOverlayPool, buffer: buffer, at: now, leases: &leases)
         if state.cues.freeze && freeze == nil { freeze = previousBase }
@@ -372,7 +375,8 @@ final class ShowRenderer: @unchecked Sendable {
 
     private var controllerValues: [String: Float] { exchange.controllers.withLock { $0 } }
 
-    private func encodeLook(_ look: Look, graph: LookGraph, mod: ModulationMatrix, assets: [AssetID: OutputFrame], at time: SignalTime,
+    private func encodeLook(_ look: Look, graph: LookGraph, mod: ModulationMatrix, assets: [AssetID: OutputFrame],
+                            meshes: [AssetID: ObjectMesh] = [:], at time: SignalTime,
                             into frame: OutputFrame, commands: any MTLCommandBuffer, kickBoost: Bool = false) {
         let params = mod.evaluate(base: look.scene.params, slots: look.scene.modSlots.mapValues(ModSourceOption.migrated),
                                   signals: input, controllerValues: controllerValues, events: frameEvents, at: time)
@@ -386,7 +390,7 @@ final class ShowRenderer: @unchecked Sendable {
         let context = FrameContext(signals: sample, params: params, time: time,
                                    beat: beatPosition(at: time), palette: look.palette,
                                    assets: assets.mapValues(\.texture))
-        graph.encode(look, params: params, context: context, into: commands, target: frame.texture)
+        graph.encode(look, params: params, context: context, meshes: meshes, into: commands, target: frame.texture)
     }
 
     private func controlledFlash(_ active: Bool, at now: SignalTime, policy: FlashPolicy) -> Bool {

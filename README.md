@@ -21,6 +21,9 @@ tune looks in a control window and send a clean, full-screen picture to a projec
   FX, Denon DJ MC7000) so crossfader and faders steer the visuals. Other controllers can be learned.
 - **Your media:** photos and videos become backgrounds; logos with transparency become emblems
   you can place, resize and fade.
+- **Your 3D models:** import USDZ, USD, OBJ, STL, PLY or Alembic files and they spin and pulse
+  with the music as solid, shattered, dust, hologram, sliced or voxel objects. glTF/GLB files
+  need converting to USDZ first (Reality Converter or Blender can do it).
 - **Scenes and effects:** GPU scenes, kaleidoscope, tiles, twist, spin, lens, bloom, colour
   palettes; every setting can react to the music.
 - **Play it live:** Preview and Program monitors with a Take morph, presets on 4×4 pad banks,

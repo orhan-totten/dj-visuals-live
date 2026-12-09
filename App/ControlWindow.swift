@@ -3,6 +3,7 @@ import OOAssets
 import OOControl
 import OOCore
 import OOOutput
+import OORender
 import OOSerato
 import SwiftUI
 import UniformTypeIdentifiers
@@ -134,7 +135,7 @@ private struct LibraryColumn: View {
             default: presets
             }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .movie, .folder],
+        .fileImporter(isPresented: $importing, allowedContentTypes: ShowSession.importTypes,
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { session.importFiles(urls) }
         }
@@ -289,6 +290,10 @@ private struct AssetTile: View {
                 if let url = session.thumbnail(for: asset), let image = NSImage(contentsOf: url) {
                     Image(nsImage: image).resizable().scaledToFit()
                 }
+                if asset.record.kind == .model {
+                    Image(systemName: "cube.fill").foregroundStyle(.white.opacity(0.85))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(4)
+                }
                 if asset.isMoving {
                     Image(systemName: "play.circle.fill").foregroundStyle(.white.opacity(0.8))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(4)
@@ -305,8 +310,12 @@ private struct AssetTile: View {
         }
         .onTapGesture { session.useAsset(asset) }
         .contextMenu {
-            Button("Use as canvas") { session.useAsset(asset, asEmblem: false) }
-            Button("Add as emblem") { session.useAsset(asset, asEmblem: true) }
+            if asset.record.kind == .model {
+                Button("Use as 3D object") { session.useModel(asset) }
+            } else {
+                Button("Use as canvas") { session.useAsset(asset, asEmblem: false) }
+                Button("Add as emblem") { session.useAsset(asset, asEmblem: true) }
+            }
             Divider()
             Button("Delete from library…", role: .destructive) { confirmDelete = true }
         }
@@ -636,11 +645,40 @@ private struct MediaInLook: View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove the canvas")
             }
         }
+        if let model = look.scene.assets[ShowSession.modelSlot] {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    thumb(model)
+                    VStack(alignment: .leading) {
+                        Text("3D object").font(.caption).foregroundStyle(.secondary)
+                        Text(session.asset(id: model)?.record.name ?? "Missing model").lineLimit(1)
+                    }
+                    Spacer()
+                    Button { session.clearModel() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove the 3D object")
+                }
+                if look.scene.sceneID == ObjectScene.descriptor.id {
+                    Picker("Style", selection: Binding(
+                        get: { look.scene.mode ?? ObjectScene.descriptor.modes[0] },
+                        set: { mode in session.editLook { $0.scene.mode = mode } })) {
+                        ForEach(ObjectScene.descriptor.modes, id: \.self) { Text($0.capitalized).tag($0) }
+                    }
+                    Text("It spins and pulses with the kick. Shape it with Scale, Turn Speed and Tilt in Scene, and link any of them to the music under React to.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Button("Show it") { if let asset = session.asset(id: model) { session.useModel(asset) } }
+                        .help("Switch this look to the Object scene")
+                }
+            }
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 6).fill(.gray.opacity(0.12)))
+        }
         ForEach(Array(look.overlays.enumerated()), id: \.offset) { index, overlay in
             if overlay.kind == .emblem { emblem(overlay, at: index) }
         }
-        if look.scene.assets["source"] == nil && !look.overlays.contains(where: { $0.kind == .emblem }) {
-            Text("None. Click a tile in Assets to add it: photos and videos become the canvas, logos with transparency become emblems.")
+        if look.scene.assets["source"] == nil && look.scene.assets[ShowSession.modelSlot] == nil
+            && !look.overlays.contains(where: { $0.kind == .emblem }) {
+            Text("None. Click a tile in Assets to add it: photos and videos become the canvas, logos with transparency become emblems, 3D models become the 3D object.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1528,7 +1566,7 @@ private struct OnboardingGuide: View {
         .padding(24)
         .frame(width: 560, height: 460)
         .interactiveDismissDisabled(step == 0 && !acknowledged)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.image, .movie, .folder],
+        .fileImporter(isPresented: $importing, allowedContentTypes: ShowSession.importTypes,
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { session.importFiles(urls) }
         }
@@ -1580,7 +1618,7 @@ private struct OnboardingGuide: View {
     }
 
     @ViewBuilder private var media: some View {
-        Text("Add your own photos, logos, GIFs and videos. Photos and videos become backgrounds; logos with transparency become emblems you can place and resize in the Look tab.")
+        Text("Add your own photos, logos, GIFs, videos and 3D models. Photos and videos become backgrounds; logos with transparency become emblems you can place and resize in the Look tab; 3D models (USDZ, OBJ, STL…) become a reactive 3D object.")
         Button { importing = true } label: { Label("Import media…", systemImage: "plus") }
         Text("\(session.media.count) item\(session.media.count == 1 ? "" : "s") in your library.").foregroundStyle(.secondary)
         Text("Save looks you like with ⌘S, then drag them onto the pads to play them live.")

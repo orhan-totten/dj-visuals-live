@@ -9,6 +9,7 @@ import OOControl
 import OOAssets
 import OOCore
 import OOOutput
+import OORender
 import OOSerato
 import OOSim
 import OOTempo
@@ -90,6 +91,7 @@ final class ShowSession: @preconcurrency ControlRouter {
     @ObservationIgnored private var outputFrames: [String: OutputFrames] = [:]
     @ObservationIgnored private var drawableSizes: [String: CGSize] = [:]
     @ObservationIgnored private var textures: [AssetID: OutputFrame] = [:]
+    @ObservationIgnored private var meshes: [AssetID: ObjectMesh] = [:]
     @ObservationIgnored private var loadingAssets: Set<AssetID> = []
     @ObservationIgnored private var players: [AssetID: MediaTexturePlayer] = [:]
     @ObservationIgnored private var layoutKey = ""
@@ -731,7 +733,15 @@ final class ShowSession: @preconcurrency ControlRouter {
         if undo.count > 20 { undo.removeFirst() }
     }
 
+    /// The look's asset slot for the Object scene's 3D model.
+    nonisolated static let modelSlot = "model"
+
+    /// What the import panels accept: photos, videos, image-sequence folders and 3D models.
+    static let importTypes: [UTType] = [.image, .movie, .folder]
+        + ModelGeometry.extensions.sorted().compactMap { UTType(filenameExtension: $0) }
+
     func useAsset(_ media: StoredAsset, asEmblem: Bool? = nil) {
+        if media.record.kind == .model { return useModel(media) }
         let emblem = asEmblem ?? media.hasAlpha
         editLook { look in
             if emblem {
@@ -748,6 +758,23 @@ final class ShowSession: @preconcurrency ControlRouter {
                 if !media.record.palette.isEmpty { look.palette = media.record.palette }
             }
         }
+    }
+
+    /// Shows the model in the Object scene, keeping the current style if Object is already on.
+    func useModel(_ media: StoredAsset) {
+        editLook { look in
+            if look.scene.sceneID != ObjectScene.descriptor.id {
+                look.scene.sceneID = ObjectScene.descriptor.id
+                look.scene.mode = ObjectScene.descriptor.modes.first
+            }
+            look.scene.assets[Self.modelSlot] = media.id
+            if !media.record.palette.isEmpty { look.palette = media.record.palette }
+        }
+    }
+
+    /// Takes the model off; the Object scene goes back to its built-in shape.
+    func clearModel() {
+        editLook { $0.scene.assets[Self.modelSlot] = nil }
     }
 
     func thumbnail(for asset: StoredAsset) -> URL? { assetLibrary?.thumbnail(for: asset) }
@@ -818,7 +845,7 @@ final class ShowSession: @preconcurrency ControlRouter {
                     let record = try await assetLibrary.importAsset(at: url)
                     media = assetLibrary.all
                     if useImmediately, let asset = media.first(where: { $0.id == record.id }),
-                       record.dropDestination != nil {
+                       record.dropDestination != nil || record.kind == .model {
                         useAsset(asset)
                     }
                     notice = "Imported \(record.name)"
@@ -837,7 +864,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         }
         let state = RenderState(preview: working.preview, program: working.program, cues: cues,
                                 policy: settings.flashPolicy, takeAt: takeAt, takeSeconds: settings.morphSeconds,
-                                assets: textures, players: players, outputs: targets, recording: recording,
+                                assets: textures, players: players, meshes: meshes, outputs: targets, recording: recording,
                                 recordingOutput: recordingOutput)
         exchange.state.withLock { $0 = state }
         let looks = [working.preview, working.program]
@@ -845,13 +872,17 @@ final class ShowSession: @preconcurrency ControlRouter {
             var ids = Set(look.scene.assets.values)
             if let layer = look.layer { ids.formUnion(layer.scene.assets.values) }
             ids.formUnion(look.overlays.compactMap(\.assetID))
-            for id in ids where textures[id] == nil && players[id] == nil && !loadingAssets.contains(id) {
+            for id in ids where textures[id] == nil && players[id] == nil && meshes[id] == nil
+                && !loadingAssets.contains(id) {
                 guard let assetLibrary, let asset = media.first(where: { $0.id == id }),
-                      asset.record.kind == .image || asset.isMoving else { continue }
+                      asset.record.kind == .image || asset.record.kind == .model || asset.isMoving else { continue }
                 loadingAssets.insert(id)
                 Task {
                     do {
-                        if let player = try await assetLibrary.player(for: asset, device: device) {
+                        if let mesh = try await assetLibrary.mesh(for: asset, device: device) {
+                            meshes[id] = mesh
+                            publishShow()
+                        } else if let player = try await assetLibrary.player(for: asset, device: device) {
                             players[id] = player
                             publishShow()
                         } else if let texture = try await assetLibrary.texture(for: asset, device: device) {

@@ -33,6 +33,8 @@ struct AssetSource {
             kind = .image
         } else if VideoSource.extensions.contains(ext) {
             kind = .video
+        } else if ModelGeometry.extensions.contains(ext) {
+            kind = .model
         } else {
             throw AssetError.unsupportedFormat(ext)
         }
@@ -113,6 +115,10 @@ struct AssetSource {
             return preview
         }
         if kind == .video { return try await VideoSource.open(entry).preview() }
+        if kind == .model {
+            let geometry = try ModelGeometry.load(entry)
+            return try AssetPreview(image: geometry.thumbnail(), metadata: AssetMetadata(hasAlpha: false))
+        }
         return try AssetImages.inspect(entry)
     }
 

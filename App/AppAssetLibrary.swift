@@ -6,6 +6,7 @@ import MetalKit
 import OOAssets
 import OOCore
 import OOOutput
+import OORender
 import UniformTypeIdentifiers
 import os
 
@@ -68,9 +69,27 @@ final class AppAssetLibrary: Sendable {
         return OutputFrame(texture: texture, time: .now)
     }
 
+    /// A GPU mesh for a 3D model, built on a background task.
+    func mesh(for asset: StoredAsset, device: any MTLDevice) async throws -> ObjectMesh? {
+        guard asset.record.kind == .model else { return nil }
+        let url = try managed.mediaURL(for: asset.record)
+        let box = SendableDevice(device)
+        return try await Task.detached(priority: .userInitiated) {
+            let geometry = try ModelGeometry.load(url)
+            return try ObjectMesh(device: box.device, positions: geometry.positions, indices: geometry.indices,
+                                  normals: geometry.normals)
+        }.value
+    }
+
     /// A pre-rolled decoder for video, image sequences and animated GIFs.
     func player(for asset: StoredAsset, device: any MTLDevice) async throws -> MediaTexturePlayer? {
         guard asset.isMoving else { return nil }
         return try await MediaTexturePlayer.preroll(asset: asset.record, in: managed, device: device)
     }
+}
+
+/// MTLDevice is thread-safe; this lets one cross into a detached loading task.
+private struct SendableDevice: @unchecked Sendable {
+    let device: any MTLDevice
+    init(_ device: any MTLDevice) { self.device = device }
 }
