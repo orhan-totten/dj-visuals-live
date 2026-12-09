@@ -761,7 +761,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         + ModelGeometry.extensions.sorted().compactMap { UTType(filenameExtension: $0) }
 
     func useAsset(_ media: StoredAsset, asEmblem: Bool? = nil) {
-        if media.record.kind == .model { return useModel(media) }
+        if media.record.kind == .model && asEmblem != true { return useModel(media) }
         let emblem = asEmblem ?? media.hasAlpha
         editLook { look in
             if emblem {

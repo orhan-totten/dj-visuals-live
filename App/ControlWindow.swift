@@ -296,6 +296,7 @@ private struct AssetTile: View {
     let session: ShowSession
     let asset: StoredAsset
     @State private var confirmDelete = false
+    @State private var choosing = false
 
     var body: some View {
         VStack(spacing: 2) {
@@ -322,14 +323,28 @@ private struct AssetTile: View {
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(session.isUsed(asset) ? Color.accentColor : .clear, lineWidth: 2))
             Text(asset.record.name).font(.caption2).lineLimit(1)
         }
-        .onTapGesture { session.useAsset(asset) }
-        .contextMenu {
-            if asset.record.kind == .model {
-                Button("Use as 3D object") { session.useModel(asset) }
-            } else {
-                Button("Use as canvas") { session.useAsset(asset, asEmblem: false) }
-                Button("Add as emblem") { session.useAsset(asset, asEmblem: true) }
+        .contentShape(Rectangle())
+        .onTapGesture { choosing = true }
+        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(asset.record.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .padding(.horizontal, 8).padding(.bottom, 2)
+                ForEach(choices, id: \.title) { choice in
+                    Button {
+                        choosing = false
+                        choice.action()
+                    } label: {
+                        Label(choice.title, systemImage: choice.icon).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                }
             }
+            .padding(.vertical, 8)
+            .frame(minWidth: 190)
+        }
+        .contextMenu {
+            ForEach(choices, id: \.title) { choice in Button(choice.title, action: choice.action) }
             Divider()
             Button("Delete from library…", role: .destructive) { confirmDelete = true }
         }
@@ -338,7 +353,16 @@ private struct AssetTile: View {
         } message: {
             Text("It is removed from the current look and the app's copy is deleted. Your original file is not touched.")
         }
-        .help("\(asset.record.name) · click to use, right-click for more")
+        .help("\(asset.record.name) · click to choose how to use it, right-click to delete")
+    }
+
+    private var choices: [(title: String, icon: String, action: () -> Void)] {
+        if asset.record.kind == .model {
+            return [("Use as 3D object", "cube", { session.useModel(asset) }),
+                    ("Add as spinning 3D emblem", "rotate.3d", { session.useAsset(asset, asEmblem: true) })]
+        }
+        return [("Use as canvas", "photo", { session.useAsset(asset, asEmblem: false) }),
+                ("Add as emblem", "seal", { session.useAsset(asset, asEmblem: true) })]
     }
 }
 
@@ -706,7 +730,7 @@ private struct MediaInLook: View {
         }
         if look.scene.assets["source"] == nil && look.scene.assets[ShowSession.modelSlot] == nil
             && !look.overlays.contains(where: { $0.kind == .emblem }) {
-            Text("None. Click a tile in Assets to add it: photos and videos become the canvas, logos with transparency become emblems, 3D models become the 3D object.")
+            Text("None. Click a tile in Assets to choose how to use it: as the canvas, an emblem, the 3D object or a spinning 3D emblem.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -714,11 +738,12 @@ private struct MediaInLook: View {
     @ViewBuilder private func emblem(_ overlay: Look.Overlay, at index: Int) -> some View {
         let x = overlay.params["x"]?.scalar ?? 0.5
         let y = overlay.params["y"]?.scalar ?? 0.5
+        let isModel = session.asset(id: overlay.assetID)?.record.kind == .model
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 thumb(overlay.assetID)
                 VStack(alignment: .leading) {
-                    Text("Emblem").font(.caption).foregroundStyle(.secondary)
+                    Text(isModel ? "3D emblem" : "Emblem").font(.caption).foregroundStyle(.secondary)
                     Text(session.asset(id: overlay.assetID)?.record.name ?? "Missing media").lineLimit(1)
                 }
                 Spacer()
@@ -740,6 +765,16 @@ private struct MediaInLook: View {
             LabeledContent("Opacity") {
                 Slider(value: Binding(get: { overlay.params["opacity"]?.scalar ?? 1 },
                                       set: { session.setOverlay(index, "opacity", to: $0) }), in: 0...1)
+            }
+            if isModel {
+                LabeledContent("Spin") {
+                    Slider(value: Binding(get: { overlay.params[ModelEmblems.spin]?.scalar ?? ModelEmblems.defaultSpin },
+                                          set: { session.setOverlay(index, ModelEmblems.spin, to: $0) }), in: 0...4)
+                }
+                LabeledContent("Tilt") {
+                    Slider(value: Binding(get: { overlay.params[ModelEmblems.tilt]?.scalar ?? 0.42 },
+                                          set: { session.setOverlay(index, ModelEmblems.tilt, to: $0) }), in: 0...1)
+                }
             }
         }
         .padding(6)
@@ -1663,7 +1698,7 @@ private struct OnboardingGuide: View {
     }
 
     @ViewBuilder private var media: some View {
-        Text("Add your own photos, logos, GIFs, videos and 3D models. Photos and videos become backgrounds; logos with transparency become emblems you can place and resize in the Look tab; 3D models (USDZ, OBJ, STL…) become a reactive 3D object.")
+        Text("Add your own photos, logos, GIFs, videos and 3D models. Photos and videos become backgrounds; logos with transparency become emblems you can place and resize in the Look tab; 3D models (USDZ, OBJ, STL…) become a reactive 3D object or a spinning 3D emblem over any scene.")
         Button { importing = true } label: { Label("Import media…", systemImage: "plus") }
         Text("\(session.media.count) item\(session.media.count == 1 ? "" : "s") in your library.").foregroundStyle(.secondary)
         Text("Save looks you like with ⌘S, then drag them onto the pads to play them live.")

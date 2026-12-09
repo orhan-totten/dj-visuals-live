@@ -27,6 +27,9 @@ public final class ObjectScene: VisualScene {
     private var clock = AssetSceneClock()
     private var uniforms = ObjectUniforms()
 
+    /// Draws only the model over a see-through background, so it can be layered over another scene as an emblem.
+    public var transparentBackground = false
+
     public init(device: any MTLDevice, library: any MTLLibrary) throws {
         self.device = device
         let library = try AssetSceneLibrary.resolve(library, device: device, function: "ooObjectVertex")
@@ -84,10 +87,13 @@ public final class ObjectScene: VisualScene {
             depth = device.makeTexture(descriptor: descriptor)
         }
         guard let depth, let encoder = AssetPass.encoder(commandBuffer, target: target, pipeline: background,
-                                                         depth: depth) else { return }
+                                                         depth: depth, clear: transparentBackground) else { return }
         uniforms.size = SIMD2(Float(target.width), Float(target.height))
+        // The model's fragment shaders read these too, so set them even when the backdrop is skipped.
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ObjectUniforms>.stride, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        if !transparentBackground {
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
 
         let mesh = selectedMesh ?? fallback
         encoder.setDepthStencilState(depthState)

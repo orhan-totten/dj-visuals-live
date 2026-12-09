@@ -46,6 +46,12 @@ public struct RenderPalette: Sendable, Identifiable {
     ]
 }
 
+extension RenderPalette {
+    /// The five colours scenes draw with: an empty look palette falls back to the first built-in palette,
+    /// and shorter palettes are spread across five stops, exactly as the frame graph does.
+    public static func resolved(_ colors: [PaletteColor]) -> [PaletteColor] { PaletteFade.stops(colors) }
+}
+
 struct PaletteFade {
     private var previous: [PaletteColor] = []
     private var destination: [PaletteColor] = []
@@ -72,7 +78,7 @@ struct PaletteFade {
         return zip(previous, destination).map { Self.interpolate($0, $1, t) }
     }
 
-    private static func stops(_ colors: [PaletteColor]) -> [PaletteColor] {
+    static func stops(_ colors: [PaletteColor]) -> [PaletteColor] {
         guard !colors.isEmpty else { return RenderPalette.builtIns[0].colors }
         return (0..<5).map { index in
             let p = Float(index) * Float(colors.count - 1) / 4

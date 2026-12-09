@@ -96,6 +96,7 @@ final class ShowRenderer: @unchecked Sendable {
     private let monitorPool: OutputTexturePool
     private let previewPool: OutputTexturePool
     private let previewOverlayPool: OutputTexturePool
+    private let modelEmblems: ModelEmblems
     private let auxiliaryPool: OutputTexturePool
     private var outputPools: [String: OutputTexturePool] = [:]
     private var syphon: [String: SyphonPublisher] = [:]
@@ -144,6 +145,7 @@ final class ShowRenderer: @unchecked Sendable {
         previewPool = OutputTexturePool(device: device)
         auxiliaryPool = OutputTexturePool(device: device, capacity: 9)
         previewOverlayPool = OutputTexturePool(device: device, capacity: 6)
+        modelEmblems = ModelEmblems(device: device)
         timer = DispatchSource.makeTimerSource(queue: worker)
         targetRate = Self.rate(for: frameRate)
         timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / targetRate), leeway: .microseconds(500))
@@ -188,7 +190,9 @@ final class ShowRenderer: @unchecked Sendable {
                 frameEvents.append(event)
             }
         }
-        let assets = mediaAssets(state, at: now)
+        var assets = mediaAssets(state, at: now)
+        assets.merge(modelEmblems.render([state.program, state.preview], meshes: state.meshes, signals: input,
+                                         beat: beatPosition(at: now), at: now, into: buffer)) { current, _ in current }
         let target = state.outputs.first(where: { $0.configuration.assignment == .program })?.size
             ?? CGSize(width: 1920, height: 1080)
         let internalSize = CGSize(width: max(64, floor(target.width * CGFloat(scale))),
