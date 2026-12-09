@@ -47,3 +47,7 @@
 - Palette sampling uses sRGB and alpha-aware Lab clustering, ordered from darkest to lightest. A fully transparent image has no palette. Routing inspects sampled pixel opacity and directs transparent images to Emblem.
 - Video playback uses an AVFoundation sample reader and a Core Video Metal texture cache for native codecs. A sample reader gives the playback clock explicit control over forward and reverse timestamps. HAP uses the vendored Vidvox decoder on compressed samples and BC textures where available. A bounded decode window and a separately pre-rolled loop start keep file I/O off the render thread.
 - Beat sync uses a continuous four-beats-per-bar position supplied by the caller, with host-time and BPM fallback. Kick and drop events use the same one-shot retrigger input. Moving past the end in play-once mode holds the last frame.
+## W6 — Control, MIDI, Modulation and Presets
+
+- Modulation sources use stable string IDs in the existing ModSlot schema. Amount is a signed fraction of the destination range. React scales modulation depth and Decay scales release time using their base values. Macro links also read base values, so links can be evaluated in any order.
+- Quantized hits retain their strongest pending velocity until the next beat boundary. Quantized follow slots sample on the boundary. Both respond immediately when tempo is unavailable. A frame can supply a batch of events alongside the latest event in SignalBus.
