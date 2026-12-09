@@ -556,7 +556,7 @@ All JSON is versioned (`"schema": 1`) with migrations. A **Show file** (`.oovsho
 **Rules for parallel agents:**
 - Each agent works **only inside its owned paths** on its own branch (`ws/w1-audio` …). Changes to `OOCore` interfaces go through a short `docs/INTERFACE_CHANGES.md` note and must stay backward compatible.
 - Each agent keeps `docs/progress/<WS>.md` updated (done, next, blockers) and commits in small, green steps (`scripts/ci.sh` must pass before every commit).
-- No agent pushes or merges to `main`. The coordinator (Claude) reviews and merges.
+- No agent pushes or merges to `main`. The coordinator reviews and merges.
 
 ### 19.3 Phase 2: Integration (ONE agent + coordinator)
 
