@@ -41,6 +41,7 @@ import Testing
 @Test func captureProvidesSeratoSelectionAndWaitsForUnknownPID() throws {
     let capture = CoreAudioCapture()
     #expect(try capture.availableInputs().first == .serato)
+    #expect(try capture.availableInputs().dropFirst().first == .systemAudio)
     try capture.start(processID: .max)
     #expect(capture.status == .waiting(.process(.max)))
     capture.stop()

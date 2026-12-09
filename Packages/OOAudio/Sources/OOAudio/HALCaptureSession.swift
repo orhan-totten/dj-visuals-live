@@ -14,10 +14,13 @@ final class HALCaptureSession {
     private(set) var device = AudioObjectID(kAudioObjectUnknown)
     private(set) var sampleRate = 0.0
 
-    init(object: AudioObjectID, isTap: Bool, buffer: PCMBuffer) throws {
+    /// `global` taps every process's output (excluding this app); otherwise `object` is the one process to tap.
+    init(object: AudioObjectID, isTap: Bool, global: Bool = false, buffer: PCMBuffer) throws {
         self.buffer = buffer
         if isTap {
-            let description = CATapDescription(stereoMixdownOfProcesses: [object])
+            let description = global
+                ? CATapDescription(stereoGlobalTapButExcludeProcesses: HAL.process(for: getpid()).map { [$0] } ?? [])
+                : CATapDescription(stereoMixdownOfProcesses: [object])
             description.name = "On One Visuals"
             description.isPrivate = true
             description.muteBehavior = .unmuted

@@ -6,6 +6,8 @@ import Foundation
 
 public extension AudioInput {
     static let serato = AudioInput(id: "serato", name: "Serato DJ Pro", kind: .processTap)
+    /// Everything the Mac is playing, from any app, whatever the output device.
+    static let systemAudio = AudioInput(id: "system", name: "All Mac audio", kind: .processTap)
 
     static func process(_ pid: pid_t) -> AudioInput {
         AudioInput(id: "pid:\(pid)", name: "Process \(pid)", kind: .processTap)
@@ -54,6 +56,7 @@ public final class CoreAudioCapture: AudioCapture, @unchecked Sendable {
         case named(String, bundleIDPrefix: String?)
         case pid(pid_t)
         case device(String)
+        case system
     }
 
     public let buffer: PCMBuffer
@@ -79,7 +82,7 @@ public final class CoreAudioCapture: AudioCapture, @unchecked Sendable {
 
     /// The tap remains selectable while its application is closed.
     public func availableInputs() throws -> [AudioInput] {
-        [AudioInput.serato] + (try HAL.inputDevices()).sorted { $0.name < $1.name }
+        [AudioInput.serato, AudioInput.systemAudio] + (try HAL.inputDevices()).sorted { $0.name < $1.name }
     }
 
     public static func requestInputPermission() async -> Bool {
@@ -91,6 +94,8 @@ public final class CoreAudioCapture: AudioCapture, @unchecked Sendable {
         case .processTap:
             if input.id == AudioInput.serato.id {
                 try select(AudioInput.serato, source: .named(AudioInput.serato.name, bundleIDPrefix: "com.serato."))
+            } else if input.id == AudioInput.systemAudio.id {
+                try select(AudioInput.systemAudio, source: .system)
             } else if input.id.hasPrefix("pid:"), let pid = pid_t(input.id.dropFirst(4)), pid > 0 {
                 try select(input, source: .pid(pid))
             } else {
@@ -156,6 +161,8 @@ public final class CoreAudioCapture: AudioCapture, @unchecked Sendable {
             object = HAL.process(for: pid)
         case .device(let uid):
             object = HAL.device(for: uid)
+        case .system:
+            object = AudioObjectID(kAudioObjectSystemObject)
         }
         guard let object else {
             attemptedObject = nil
@@ -171,7 +178,8 @@ public final class CoreAudioCapture: AudioCapture, @unchecked Sendable {
         session = nil
         attemptedObject = object
         do {
-            let session = try HALCaptureSession(object: object, isTap: input.kind == .processTap, buffer: buffer)
+            let session = try HALCaptureSession(object: object, isTap: input.kind == .processTap,
+                                                global: input.id == AudioInput.systemAudio.id, buffer: buffer)
             self.session = session
             currentStatus = .running(input, sampleRate: session.sampleRate)
         } catch let error as AudioCaptureError {

@@ -1591,7 +1591,7 @@ private struct OnboardingGuide: View {
     }
 
     @ViewBuilder private var sound: some View {
-        Text("Pick what the visuals listen to. With Serato running, choose Serato DJ Pro to hear the mix directly; otherwise use an audio interface, a loopback input or the microphone.")
+        Text("Pick what the visuals listen to. With Serato running, choose Serato DJ Pro to hear the mix directly. All Mac audio hears whatever your Mac is playing, from any app. Otherwise use an audio interface or the microphone.")
         Picker("Listen to", selection: Binding(get: { session.settings.audioSource }, set: { id in
             session.settings.audioSource = id
             session.configureAudio()

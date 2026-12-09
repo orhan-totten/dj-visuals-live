@@ -94,3 +94,6 @@ Models import through Model I/O (USDZ, USD/USDA/USDC, OBJ, STL, PLY, Alembic), s
 
 ## Render frame rate
 The render loop used to follow the fastest display (120 Hz on ProMotion), which drains a laptop battery. It now defaults to 30 fps, with 24, 60 and "Match display" in Settings → Outputs. The rate is capped at the display's maximum, and adaptive resolution only steps down when the loop falls below 90% of the chosen rate. Media playback and recording use timestamps, so they keep correct speed at any rate.
+
+## All Mac audio input
+Besides tapping Serato DJ Pro alone, the inputs list offers "All Mac audio": a Core Audio global process tap (`CATapDescription(stereoGlobalTapButExcludeProcesses:)`, excluding this app) on a private aggregate device. It hears any app on any output device, including laptop speakers and headphones, with no loopback driver. It uses the same Screen & System Audio Recording permission as the Serato tap, not the microphone permission.
