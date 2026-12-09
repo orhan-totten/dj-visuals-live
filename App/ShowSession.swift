@@ -62,8 +62,16 @@ final class ShowSession: @preconcurrency ControlRouter {
 
     @ObservationIgnored private let assetLibrary: AppAssetLibrary
     @ObservationIgnored private let audioCapture: (any AudioCapture)?
-    @ObservationIgnored private let serato: (any SeratoBridge)?
-    @ObservationIgnored private let tempo: any TempoClock
+    /// Real-time analysis of captured PCM; nil when a test injects its own capture.
+    @ObservationIgnored private var analysis: LiveAudioAnalysis?
+    @ObservationIgnored private var serato: (any SeratoBridge)?
+    /// Link → auto (kick-locked) → tap for real audio; the simulator keeps its own clock.
+    @ObservationIgnored private let liveTempo: any TempoClock
+    @ObservationIgnored private let simulatorClock: SimulatorClock
+    @ObservationIgnored private var lastKick: SignalSample<SignalEvent>?
+    private var tempo: any TempoClock {
+        currentAudio == SimulatorInput.source.id ? simulatorClock : liveTempo
+    }
     @ObservationIgnored private let simulator: SimulatorInput
     @ObservationIgnored private let signals = SignalBus()
     @ObservationIgnored private let recorder: MovieRecorder
@@ -96,7 +104,9 @@ final class ShowSession: @preconcurrency ControlRouter {
         self.device = device
         self.blitter = blitter
         self.store = store
-        self.audioCapture = audioCapture
+        // Without an injected capture, use Core Audio (Serato process tap or an input device).
+        let capturedPCM = audioCapture == nil ? PCMBuffer() : nil
+        self.audioCapture = audioCapture ?? capturedPCM.map { CoreAudioCapture(buffer: $0) }
         self.serato = serato
         var loadingProblems: [String] = []
         func load<Value: Codable>(_ fallback: Value, _ path: String) -> Value {
@@ -129,7 +139,8 @@ final class ShowSession: @preconcurrency ControlRouter {
         problems = loadingProblems
         assetLibrary = AppAssetLibrary(store: store, initial: loadedMedia)
         let fallbackClock = SimulatorClock()
-        tempo = tempoClock ?? fallbackClock
+        liveTempo = tempoClock ?? LiveTempoClock()
+        simulatorClock = fallbackClock
         simulator = SimulatorInput(signals: signals, clock: fallbackClock)
         recorder = MovieRecorder(device: device)
         exchange = RenderExchange(state: RenderState(preview: startingShow.preview, program: startingShow.program, policy: loadedSettings.flashPolicy))
@@ -145,8 +156,38 @@ final class ShowSession: @preconcurrency ControlRouter {
             self.outputConfigs[index].fullscreen = fullscreen
             self.rememberLayout()
         }
+        if let capturedPCM {
+            analysis = LiveAudioAnalysis(buffer: capturedPCM, bus: signals, settings: analysisSettings)
+        }
+        if self.serato == nil {
+            // Now-playing from Serato's history files. The bridge gets a private bus so its
+            // deck model cannot overwrite the app's own controller state; track changes are forwarded.
+            let bridge = LiveSeratoBridge(bus: SignalBus())
+            bridge.onEvent = { [weak self] event in self?.receiveSerato(event) }
+            bridge.startHistory()
+            self.serato = bridge
+        }
+        // First choice when Serato DJ Pro is open: tap its audio directly.
+        if settings.audioSource == SimulatorInput.source.id,
+           NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier?.hasPrefix("com.serato.") == true }) {
+            settings.audioSource = "serato"
+        }
+        refreshInputs()
         configureAudio()
         publishShow()
+    }
+
+    private func receiveSerato(_ event: SignalSample<SeratoEvent>) {
+        if case .trackChanged(let deck, _) = event.value {
+            signals.publish(event: SignalSample(SignalEvent(.trackChanged, deck: deck), at: event.timestamp))
+        }
+        trackA = serato?.nowPlaying(on: .a)
+        trackB = serato?.nowPlaying(on: .b)
+    }
+
+    private var analysisSettings: AudioAnalysisSettings {
+        AudioAnalysisSettings(inputGainDB: 20 * log10(max(0.01, settings.gain)), automaticGain: settings.autoGain,
+                              buildBars: settings.phraseBars >= 16 ? 16 : 8)
     }
 
     var presets: [Preset] { ShowCatalog.factory + userPresets }
@@ -188,6 +229,11 @@ final class ShowSession: @preconcurrency ControlRouter {
     func refresh() {
         let now = SignalTime.now
         scope = signals.snapshot(previous: scope)
+        if let live = liveTempo as? LiveTempoClock, let kick = signals.latestEvent(.kick, previous: lastKick),
+           kick.timestamp != lastKick?.timestamp {
+            lastKick = kick
+            live.observe(kick)
+        }
         if scope.tempo?.value != tempo.sample(at: now).value, !(tempo is SimulatorClock) {
             signals.publish(tempo: tempo.sample(at: now))
         }
@@ -234,8 +280,16 @@ final class ShowSession: @preconcurrency ControlRouter {
                 report("Audio capture · \(error.localizedDescription)")
             }
         }
+        let simulated = currentAudio == SimulatorInput.source.id || currentAudio == SimulatorInput.none.id
         simulator.configure(enabled: currentAudio == SimulatorInput.source.id, gain: settings.gain, autoGain: settings.autoGain)
-        (tempo as? SimulatorClock)?.configure(phraseLength: settings.phraseBars, offset: settings.avOffset)
+        // Only one producer may publish audio features: the simulator or live analysis.
+        if let analysis {
+            analysis.settings = analysisSettings
+            if simulated { analysis.stop() } else { analysis.start() }
+        }
+        simulatorClock.configure(phraseLength: settings.phraseBars, offset: settings.avOffset)
+        (liveTempo as? LiveTempoClock)?.configure(phraseLength: settings.phraseBars,
+                                                  offset: AVOffset(milliseconds: Int(settings.avOffset.rounded())))
     }
 
     func openAudioPrivacySettings() {
