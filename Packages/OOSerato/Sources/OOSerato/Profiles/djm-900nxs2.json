@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "djm-900nxs2",
+  "name": "Pioneer DJM-900NXS2",
+  "verification": "unverified",
+  "bindings": [
+    {"address": {"kind": "cc", "channel": 0, "number": 11}, "target": {"control": "crossfader"}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 17}, "target": {"control": "channelFader", "deck": 0}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 2}, "target": {"control": "eqHigh", "deck": 0}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 3}, "target": {"control": "eqMid", "deck": 0}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 4}, "target": {"control": "eqLow", "deck": 0}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 5}, "target": {"control": "filter", "deck": 0}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 18}, "target": {"control": "channelFader", "deck": 1}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 7}, "target": {"control": "eqHigh", "deck": 1}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 8}, "target": {"control": "eqMid", "deck": 1}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 9}, "target": {"control": "eqLow", "deck": 1}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 10}, "target": {"control": "filter", "deck": 1}, "behavior": "absolute"}
+  ]
+}
