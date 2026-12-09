@@ -30,3 +30,8 @@
 - Scenes declare their render target pixel format when registered. The default is linear RGBA16Float. Canvas media explicitly opts out of histogram exposure. Overlay textures and extracted palettes arrive through the render API from the owning media and UI workstreams.
 - The limiter evaluates the final candidate, including overlays and fades, so either can be held when they exceed the exposure-change rate. Strict limits detected large changes to one every 334 ms. Standard uses a larger area and delta threshold. The output remains on the last presented drawable during a watchdog restart.
 - Scene and overlay authoring, media-frame palette extraction and artwork selection are supplied by W4, W5 and W7. The renderer accepts their textures and palette colours through its input contracts.
+## W4a asset scenes
+
+- Keep the Phase 0 `FrameContext` ABI. The compositor supplies the mode as a choice in `AssetSceneInput.mode` and aliases or binds textures through the scene's named slots. Scenes read the context on the render thread. The global chain owner applies Canvas's FX-chain mix using the dry scene output and the post-FX frame. Canvas applies its own effect mix and swipe before that chain.
+- Canvas fit interpolates between cover and contain. Swipe at zero puts the effect across the frame, and at one shows the plain source across the frame. The plain source retains its kick response. Temporal Canvas modes use bounded, downsampled source history in the same command queue as the scene. Source selection, output size or history mode changes reset that history.
+- Deck Split defaults to the derived mix position. The deck-level option normalizes playing channel faders and uses the mix position when neither playing channel contributes.
