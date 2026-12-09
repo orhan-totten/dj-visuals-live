@@ -91,6 +91,8 @@ final class ShowSession: @preconcurrency ControlRouter {
     @ObservationIgnored private var lastRestart = SignalTime.now
     @ObservationIgnored private var lastWrite = SignalTime.now
     @ObservationIgnored private var lastMetadata = SignalTime(nanoseconds: 0)
+    @ObservationIgnored private var listingAudio = false
+    @ObservationIgnored private var appWatchers: [any NSObjectProtocol] = []
     @ObservationIgnored private var currentAudio: String?
     @ObservationIgnored private var recordingOutput: String?
     @ObservationIgnored private var controlScreenID: String?
@@ -178,6 +180,7 @@ final class ShowSession: @preconcurrency ControlRouter {
            NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier?.hasPrefix("com.serato.") == true }) {
             settings.audioSource = "serato"
         }
+        watchApplications()
         refreshInputs()
         configureAudio()
         publishShow()
@@ -268,14 +271,47 @@ final class ShowSession: @preconcurrency ControlRouter {
     }
 
     func refreshInputs() {
-        detectedSerato = serato?.processID != nil || NSWorkspace.shared.runningApplications.contains {
-            $0.bundleIdentifier?.hasPrefix("com.serato.") == true && $0.localizedName == "Serato DJ Pro"
+        let a = serato?.nowPlaying(on: .a), b = serato?.nowPlaying(on: .b)
+        if a != trackA { trackA = a }
+        if b != trackB { trackB = b }
+        // Listing Core Audio devices can take tens of milliseconds; keep it off the main thread.
+        if let capture = audioCapture as? CoreAudioCapture {
+            guard !listingAudio else { return }
+            listingAudio = true
+            Task.detached(priority: .utility) { [weak self] in
+                let real = (try? capture.availableInputs()) ?? []
+                await self?.applyInputs(real)
+            }
+        } else {
+            applyInputs((try? audioCapture?.availableInputs()) ?? [])
         }
-        trackA = serato?.nowPlaying(on: .a)
-        trackB = serato?.nowPlaying(on: .b)
-        let real = (try? audioCapture?.availableInputs()) ?? []
-        availableAudio = [SimulatorInput.source, SimulatorInput.none] + real
+    }
+
+    private func applyInputs(_ real: [AudioInput]) {
+        listingAudio = false
+        let list = [SimulatorInput.source, SimulatorInput.none] + real
+        if list != availableAudio { availableAudio = list }
         if settings.audioSource != currentAudio { configureAudio() }
+    }
+
+    /// Serato detection from launch/quit notifications instead of scanning every running app each second.
+    private func watchApplications() {
+        func scan() -> Bool {
+            NSWorkspace.shared.runningApplications.contains {
+                $0.bundleIdentifier?.hasPrefix("com.serato.") == true && $0.localizedName == "Serato DJ Pro"
+            }
+        }
+        detectedSerato = scan()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            appWatchers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let running = scan()
+                    if running != self.detectedSerato { self.detectedSerato = running }
+                }
+            })
+        }
     }
 
     func configureAudio() {

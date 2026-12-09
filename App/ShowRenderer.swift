@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Metal
 import OOAssets
@@ -137,7 +138,10 @@ final class ShowRenderer: @unchecked Sendable {
         previewPool = OutputTexturePool(device: device)
         auxiliaryPool = OutputTexturePool(device: device, capacity: 5)
         timer = DispatchSource.makeTimerSource(queue: worker)
-        timer.schedule(deadline: .now(), repeating: .nanoseconds(16_666_667), leeway: .milliseconds(1))
+        // Match the fastest attached display (120 Hz on ProMotion) so every refresh gets a new frame;
+        // a 60 Hz timer drifting against a 120 Hz display shows uneven frame pacing.
+        let rate = min(120, max(60, NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60))
+        timer.schedule(deadline: .now(), repeating: .nanoseconds(1_000_000_000 / rate), leeway: .microseconds(500))
         timer.setEventHandler { @Sendable [weak self] in autoreleasepool { self?.render() } }
         timer.resume()
     }
