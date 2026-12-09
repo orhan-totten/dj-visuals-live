@@ -1,0 +1,98 @@
+{
+  "bpm" : 124,
+  "events" : [
+    {
+      "at" : 0,
+      "note" : "Deck A starts"
+    },
+    {
+      "at" : 0,
+      "load" : {
+        "artist" : "OOSim",
+        "bpm" : 124,
+        "deck" : "a",
+        "genre" : "House",
+        "title" : "Night Drive"
+      }
+    },
+    {
+      "at" : 0,
+      "crossfader" : 0
+    },
+    {
+      "at" : 0,
+      "fader" : {
+        "deck" : "a",
+        "value" : 1
+      }
+    },
+    {
+      "at" : 0.2,
+      "play" : "a"
+    },
+    {
+      "bar" : 9,
+      "load" : {
+        "artist" : "OOSim",
+        "bpm" : 124,
+        "deck" : "b",
+        "genre" : "Techno",
+        "title" : "Sunrise Tool"
+      }
+    },
+    {
+      "bar" : 15,
+      "note" : "Deck B starts, blend in"
+    },
+    {
+      "bar" : 15,
+      "fader" : {
+        "deck" : "b",
+        "value" : 1
+      }
+    },
+    {
+      "bar" : 15,
+      "play" : "b"
+    },
+    {
+      "bar" : 17,
+      "crossfade" : {
+        "seconds" : 15.5,
+        "to" : 1
+      }
+    },
+    {
+      "bar" : 25,
+      "note" : "Bass swap"
+    },
+    {
+      "bar" : 25,
+      "eq" : {
+        "band" : "low",
+        "deck" : "a",
+        "value" : 0
+      }
+    },
+    {
+      "bar" : 25,
+      "eq" : {
+        "band" : "low",
+        "deck" : "b",
+        "value" : 0.5
+      }
+    },
+    {
+      "bar" : 29,
+      "fader" : {
+        "deck" : "a",
+        "value" : 0
+      }
+    },
+    {
+      "bar" : 33,
+      "note" : "Deck B alone"
+    }
+  ],
+  "profile" : "ddj-flx4"
+}

@@ -9,3 +9,79 @@
 - Presets start at schema 1. The decoder rejects unsupported schemas and supplies defaults for missing optional preset metadata.
 - The Phase 0 scene is a gently pulsing Metal clear colour. It uses a deterministic 120 BPM kick signal from OOSim and needs no shader compiler. Each preview surface renders the same sampled signal on its own display link. Shared Program frame distribution belongs to the compositor work.
 - Open the output on launch. Prefer a display other than the control window's display for borderless fullscreen. With only one display, place the borderless output in a corner so the control window remains available.
+
+## W1 Audio & Tempo
+
+- Capture selects one source at a time. Core Audio input UIDs identify hardware and loopback devices. The Serato selection persists while its app is closed, and a PID selection waits for that PID to register with the audio HAL. The first two input channels feed the stereo analysis path, with mono duplicated.
+- PCM overflow drops incoming frames and counts them. Frame timestamps preserve capture time and expose discontinuities to the consumer.
+- The fast filterbank publishes every 128 samples at 44.1 and 48 kHz, with comparable hop time at other device rates. A separate 1024/512 stereo power FFT supplies spectral features and meter bins. Raw level meters read before gain, and eight-second rolling percentiles normalize feature levels after gain.
+- Structure uses the last available BPM, initially 120, and rearms after sustained low sub energy during playback. It detects a controller bass release from the live deck and its low-EQ state. Two seconds of input silence clear the accumulated build and drop state.
+- Spectrum readers opt in to the larger SignalBus channel. Per-kind event mailboxes preserve simultaneous events for consumers, including kick events used by the tempo tracker.
+## W2 Serato bridge and simulator
+
+- The history integration follows the newest legacy `.session` file across configured `_Serato_` roots. Deck values 1 and 2 map to A and B. Other decks and offline rows retain metadata with an unspecified deck. A track's start time comes from ADAT field 28. Serato DJ 4 installations that only write `master.sqlite` need a separate history source. [Legacy layout and Serato DJ 4 history](https://github.com/ben-xo/sslscrobbler)
+- Deck audibility is play state × channel fader × crossfader curve. The model exposes the raw crossfader and the normalized audible gain ratio. Near ties retain the prior live deck. The eight-beat rule fires once per load after an uninterrupted lead, with immediate newest-track fallback when a usable controller is absent.
+- Controller profiles use zero-based MIDI channels and the coarse CC for controls that send paired CCs. Pad addresses cover the unshifted Hot Cue mode. A Play button press is an inferred transport toggle. The learn wizard can replace any binding and calibrate its range and direction. The Rane One table uses provisional inMusic-style addresses because a published Rane One address table was unavailable.
+- Session tags take precedence. Missing standard metadata is filled from the audio file. Artwork, cue positions and beatgrid markers are read on demand from the current track. Crate membership is absent from the documented legacy history fields. The per-deck audio deliverable is a report with a proposed default-off flag.
+## W3 render core
+
+- Each output keeps its own frame graph and temporal history. Program and Preview are independent looks. A Take blends their scene composites before global FX. The output owner can mirror a single Program frame to additional sinks.
+- Deck blends interpolate from pure A through the selected blend to pure B. In live-deck mode the configured scene transition follows live-deck updates. Crossfader mode uses the raw fader with an optional curve and inversion.
+- Scenes declare their render target pixel format when registered. The default is linear RGBA16Float. Canvas media explicitly opts out of histogram exposure. Overlay textures and extracted palettes arrive through the render API from the owning media and UI workstreams.
+- The limiter evaluates the final candidate, including overlays and fades, so either can be held when they exceed the exposure-change rate. Strict limits detected large changes to one every 334 ms. Standard uses a larger area and delta threshold. The output remains on the last presented drawable during a watchdog restart.
+- Scene and overlay authoring, media-frame palette extraction and artwork selection are supplied by W4, W5 and W7. The renderer accepts their textures and palette colours through its input contracts.
+## W4a asset scenes
+
+- Keep the Phase 0 `FrameContext` ABI. The compositor supplies the mode as a choice in `AssetSceneInput.mode` and aliases or binds textures through the scene's named slots. Scenes read the context on the render thread. The global chain owner applies Canvas's FX-chain mix using the dry scene output and the post-FX frame. Canvas applies its own effect mix and swipe before that chain.
+- Canvas fit interpolates between cover and contain. Swipe at zero puts the effect across the frame, and at one shows the plain source across the frame. The plain source retains its kick response. Temporal Canvas modes use bounded, downsampled source history in the same command queue as the scene. Source selection, output size or history mode changes reset that history.
+- Deck Split defaults to the derived mix position. The deck-level option normalizes playing channel faders and uses the mix position when neither playing channel contributes.
+## W4b — Generative and utility scenes
+
+- Use the frozen `VisualScene` contract. W3 can register the types in `W4bScenes.types`, precompile the library with `W4bScenes.makeLibrary(device:)`, and lower `W4bQualityAdjustable.quality` independently of the render scale. Shader source lives with the scenes so the Phase 0 package manifest needs no resource changes.
+- Resolve scene slots by name into `FrameContext.assets`: `logo` is the Growth alpha mask, `spectrum` is a one-row texture of normalized magnitudes in ascending frequency, and `waveform` is a one-row RG texture of signed, normalized left/right samples. Forward the selected Meters mode as `params["mode"] = .choice(mode)`. Missing spectrum data falls back to the measured band levels. Missing waveform data leaves the graticule visible.
+- Meters uses measured signals independently of React. Solid stays spatially uniform and shifts its palette position on kicks. Strobe uses the selected beat subdivision, with a local three-pulse-per-second ceiling before the program flash limiter. Black is an immediate opaque black cue with no scene sliders or audio modulation. Its fade is controlled by the output transition.
+## W5 Assets & Media
+
+- A single-file asset ID is the SHA-256 of its bytes. Asset groups hash the ordered member names, lengths and bytes, using a separate domain per group type. A sequence is a flat folder of images in natural filename order. Its default is 30 fps and the importer accepts an explicit frame rate.
+- Managed copies are the default. References retain a local path for use in an unrestricted macOS app session. The watch folder is opt-in and imports files after two matching scans, so there is no dependency on a particular OneDrive path.
+- Palette sampling uses sRGB and alpha-aware Lab clustering, ordered from darkest to lightest. A fully transparent image has no palette. Routing inspects sampled pixel opacity and directs transparent images to Emblem.
+- Video playback uses an AVFoundation sample reader and a Core Video Metal texture cache for native codecs. A sample reader gives the playback clock explicit control over forward and reverse timestamps. HAP uses the vendored Vidvox decoder on compressed samples and BC textures where available. A bounded decode window and a separately pre-rolled loop start keep file I/O off the render thread.
+- Beat sync uses a continuous four-beats-per-bar position supplied by the caller, with host-time and BPM fallback. Kick and drop events use the same one-shot retrigger input. Moving past the end in play-once mode holds the last frame.
+## W6 — Control, MIDI, Modulation and Presets
+
+- Modulation sources use stable string IDs in the existing ModSlot schema. Amount is a signed fraction of the destination range. React scales modulation depth and Decay scales release time using their base values. Macro links also read base values, so links can be evaluated in any order.
+- Quantized hits retain their strongest pending velocity until the next beat boundary. Quantized follow slots sample on the boundary. Both respond immediately when tempo is unavailable. A frame can supply a batch of events alongside the latest event in SignalBus.
+## W7 — App UI and Outputs
+
+- Use 1440 × 900 as the default control size and keep all regions available at 1280 × 800. The single-display default is a corner output window. Saved outputs are keyed by stable display UUID and reconnect with their prior assignment and settings.
+- Program monitoring and Syphon consume completed Metal textures. The local Syphon transport is vendored from the upstream Metal-capable revision under its licence. Fixed resolutions refer to emitted frame size. Display presentation fits that raster to the display without stretching it a second time.
+- Start recorder timing with the first submitted video frame. Use a center crop and retain exact, even-sized aspect dimensions. Captured PCM enters separately with a monotonic timestamp so the audio workstream can supply the same capture stream without file I/O on its callback.
+
+## Flash limiter intervenes by dimming, judged on regions (integration, 2026-12-09)
+
+The first limiter froze the whole output on the previous frame whenever 4% of 32×18 tiles changed
+luminance by 4.5%, compared against an anchor that never followed motion. Ordinary motion and kick
+pulses tripped it constantly, so Program updated only about three times a second, and users turned it off.
+Now:
+- A luminance transition is a same-direction change of ≥10% (Strict) / ≥20% (Standard) relative luminance,
+  averaged over 8×6 regions, covering ≥10% / ≥25% of the frame. The anchor follows gradual change (τ = 0.2 s).
+- Budget per sliding second follows WCAG 2.3.1 (3 flashes = 6 transitions): Strict 5, Standard 6.
+  Saturated-red transitions are held to 3 / 4 per second at tile level.
+- Over budget, each tile's luminance is scaled back toward its anchor, so motion continues. Only red-flash
+  tiles hold the previous output.
+- Turning the limiter off asks for confirmation, and each launch reminds the user while it stays off (§15).
+
+## OOSim CLI scope and simulator history location (integration)
+
+- `oosim` writes the fake session to Application Support/OnOneVisuals/Simulator/_Serato_ rather than
+  ~/Music/_Serato_, and the app always tails that root as well. Zero setup, and a later real Serato
+  install never finds fake history.
+- Controller moves are sent from a CoreMIDI virtual source named after the profile, so the app's
+  normal auto-detect path is exercised end to end.
+- Not built: a Link peer (no Link SDK vendored yet) and audio playback into the analysis path.
+
+## Release signing
+
+- scripts/sign.sh picks Developer ID Application, else Apple Development, else ad hoc. A stable
+  identity keeps macOS microphone/audio-capture permission across rebuilds. CI stays ad hoc.
+- scripts/release.sh notarises only with a Developer ID certificate and NOTARY_PROFILE.

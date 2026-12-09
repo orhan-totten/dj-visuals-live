@@ -1,0 +1,200 @@
+import Foundation
+import OOCore
+
+public enum ControllerControl: String, Codable, Sendable {
+    case crossfader, play, channelFader, eqLow, eqMid, eqHigh, filter, pad, loadTrack, jogTouch, pitch
+
+    var isContinuous: Bool {
+        switch self {
+        case .play, .pad, .loadTrack, .jogTouch: false
+        default: true
+        }
+    }
+}
+
+public struct ControllerTarget: Codable, Hashable, Sendable {
+    public let control: ControllerControl
+    public let deck: DeckID?
+    public let pad: Int?
+
+    public init(_ control: ControllerControl, deck: DeckID? = nil, pad: Int? = nil) {
+        self.control = control
+        self.deck = deck
+        self.pad = pad
+    }
+
+    fileprivate var isValid: Bool {
+        guard (control == .crossfader) == (deck == nil) else { return false }
+        return control == .pad ? pad.map { (1...16).contains($0) } == true : pad == nil
+    }
+}
+
+public struct ControllerMIDIMessage: Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case note, cc, pitchBend, programChange }
+
+    public struct Address: Codable, Hashable, Sendable {
+        public let kind: Kind
+        public let channel: UInt8
+        public let number: UInt8
+
+        /// Channels in profile JSON are zero-based. Pitch bend uses number zero.
+        public init(kind: Kind, channel: UInt8, number: UInt8 = 0) {
+            self.kind = kind
+            self.channel = channel
+            self.number = number
+        }
+
+        var isValid: Bool {
+            channel < 16 && number < 128 && (kind != .pitchBend || number == 0)
+        }
+    }
+
+    public let address: Address
+    public let value: UInt16
+
+    public init?(_ bytes: [UInt8]) {
+        guard let status = bytes.first else { return nil }
+        let command = status >> 4
+        let channel = status & 0x0f
+        let count = command == 0xc ? 2 : 3
+        guard bytes.count == count, bytes.dropFirst().allSatisfy({ $0 < 128 }) else { return nil }
+        let number = bytes[1]
+        switch command {
+        case 0x8, 0x9:
+            address = Address(kind: .note, channel: channel, number: number)
+            value = command == 0x9 ? UInt16(bytes[2]) : 0
+        case 0xb:
+            address = Address(kind: .cc, channel: channel, number: number)
+            value = UInt16(bytes[2])
+        case 0xc:
+            address = Address(kind: .programChange, channel: channel, number: number)
+            value = UInt16(number)
+        case 0xe:
+            address = Address(kind: .pitchBend, channel: channel)
+            value = (UInt16(bytes[2]) << 7) | UInt16(number)
+        default: return nil
+        }
+    }
+}
+
+public struct ControllerBinding: Codable, Equatable, Sendable {
+    public enum Behavior: String, Codable, Sendable { case absolute, momentary, toggle }
+
+    public let address: ControllerMIDIMessage.Address
+    public let target: ControllerTarget
+    public let behavior: Behavior
+    public let min: UInt16?
+    public let max: UInt16?
+    public let inverted: Bool?
+
+    public init(address: ControllerMIDIMessage.Address, target: ControllerTarget, behavior: Behavior,
+                min: UInt16? = nil, max: UInt16? = nil, inverted: Bool? = nil) {
+        self.address = address
+        self.target = target
+        self.behavior = behavior
+        self.min = min
+        self.max = max
+        self.inverted = inverted
+    }
+
+    var upperLimit: UInt16 { address.kind == .pitchBend ? 16_383 : 127 }
+
+    fileprivate var isValid: Bool {
+        address.isValid && target.isValid && (target.control.isContinuous == (behavior == .absolute))
+            && (min ?? 0) < (max ?? upperLimit) && (max ?? upperLimit) <= upperLimit
+    }
+
+    func normalized(_ value: UInt16) -> Float {
+        let lower = Float(min ?? 0)
+        let upper = Float(max ?? upperLimit)
+        let value = Swift.min(1, Swift.max(0, (Float(value) - lower) / (upper - lower)))
+        return inverted == true ? 1 - value : value
+    }
+}
+
+public struct ControllerProfile: Codable, Equatable, Sendable {
+    public enum ProfileError: Error { case invalidProfile }
+    public enum Verification: String, Codable, Sendable { case unverified, learned }
+
+    public let schema: Int
+    public let id: String
+    public let name: String
+    public let verification: Verification
+    public let bindings: [ControllerBinding]
+
+    public init(id: String, name: String, verification: Verification, bindings: [ControllerBinding]) throws {
+        schema = 1
+        self.id = id
+        self.name = name
+        self.verification = verification
+        self.bindings = bindings
+        try validate()
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try values.decode(Int.self, forKey: .schema)
+        id = try values.decode(String.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        verification = try values.decode(Verification.self, forKey: .verification)
+        bindings = try values.decode([ControllerBinding].self, forKey: .bindings)
+        try validate()
+    }
+
+    public static func bundledProfiles() throws -> [Self] {
+        let urls = Bundle.module.urls(forResourcesWithExtension: "json", subdirectory: "Profiles") ?? []
+        return try urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { try JSONDecoder().decode(Self.self, from: Data(contentsOf: $0)) }
+    }
+
+    private func validate() throws {
+        guard schema == 1, !id.isEmpty, !name.isEmpty, bindings.allSatisfy(\.isValid),
+              Set(bindings.map(\.address)).count == bindings.count,
+              Set(bindings.map(\.target)).count == bindings.count else { throw ProfileError.invalidProfile }
+    }
+}
+
+public struct ControllerInput: Equatable, Sendable {
+    public let target: ControllerTarget
+    public let value: Float
+    public let toggles: Bool
+
+    public init(_ target: ControllerTarget, value: Float, toggles: Bool = false) {
+        self.target = target
+        self.value = value
+        self.toggles = toggles
+    }
+}
+
+public struct ControllerMapper: Sendable {
+    private let bindings: [ControllerMIDIMessage.Address: ControllerBinding]
+    private var buttonsDown: Set<ControllerMIDIMessage.Address> = []
+
+    public init(profile: ControllerProfile) {
+        bindings = Dictionary(uniqueKeysWithValues: profile.bindings.map { ($0.address, $0) })
+    }
+
+    public mutating func consume(_ message: ControllerMIDIMessage) -> ControllerInput? {
+        guard let binding = bindings[message.address] else { return nil }
+        if binding.behavior == .absolute {
+            return ControllerInput(binding.target, value: binding.normalized(message.value))
+        }
+        let pressed = message.address.kind == .note ? message.value > 0 : binding.normalized(message.value) >= 0.5
+        if pressed {
+            guard buttonsDown.insert(message.address).inserted else { return nil }
+            return ControllerInput(binding.target, value: 1, toggles: binding.behavior == .toggle)
+        }
+        guard buttonsDown.remove(message.address) != nil, binding.behavior == .momentary else { return nil }
+        return ControllerInput(binding.target, value: 0)
+    }
+}
+
+public extension ControllerProfile {
+    /// Whether a CoreMIDI source name belongs to this profile's controller: "DDJ-FLX4" matches
+    /// profile "ddj-flx4". Case, spaces and punctuation are ignored.
+    func matches(deviceName: String) -> Bool {
+        let squash = { (text: String) in text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let key = squash(id)
+        return !key.isEmpty && squash(deviceName).contains(key)
+    }
+}

@@ -7,7 +7,8 @@ let package = Package(
     products: [.library(name: "OOAudio", targets: ["OOAudio"])],
     dependencies: [.package(path: "../OOCore")],
     targets: [
-        .target(name: "OOAudio", dependencies: ["OOCore"]),
+        .target(name: "COOAudio"),
+        .target(name: "OOAudio", dependencies: ["COOAudio", "OOCore"]),
         .testTarget(name: "OOAudioTests", dependencies: ["OOAudio"]),
     ]
 )

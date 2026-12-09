@@ -18,9 +18,11 @@ public struct SignalSnapshot: Equatable, Sendable {
 /// Each reader keeps its own prior snapshot. Channels publish independently.
 public final class SignalBus: Sendable {
     private let audio = SignalChannel(initial: AudioFeatures())
+    private let spectrum = SignalChannel(initial: AudioSpectrum())
     private let tempo = SignalChannel(initial: TempoState())
     private let decks = SignalChannel(initial: DeckState())
     private let event = SignalChannel(initial: SignalEvent(.kick))
+    private let events = SignalEvent.Kind.allCases.map { SignalChannel(initial: SignalEvent($0)) }
 
     public init() {}
 
@@ -29,13 +31,36 @@ public final class SignalBus: Sendable {
     public func publish(audio sample: SignalSample<AudioFeatures>) -> Bool { audio.publish(sample) }
 
     @discardableResult
+    public func publish(spectrum sample: SignalSample<AudioSpectrum>) -> Bool { spectrum.publish(sample) }
+
+    @discardableResult
     public func publish(tempo sample: SignalSample<TempoState>) -> Bool { tempo.publish(sample) }
 
     @discardableResult
     public func publish(decks sample: SignalSample<DeckState>) -> Bool { decks.publish(sample) }
 
     @discardableResult
-    public func publish(event sample: SignalSample<SignalEvent>) -> Bool { event.publish(sample) }
+    public func publish(event sample: SignalSample<SignalEvent>) -> Bool {
+        _ = events[Int(sample.value.kind.rawValue)].publish(sample)
+        return event.publish(sample)
+    }
+
+    public func latestSpectrum(previous: SignalSample<AudioSpectrum>? = nil) -> SignalSample<AudioSpectrum>? {
+        spectrum.read() ?? previous
+    }
+
+    public func latestEvent(_ kind: SignalEvent.Kind,
+                            previous: SignalSample<SignalEvent>? = nil) -> SignalSample<SignalEvent>? {
+        events[Int(kind.rawValue)].read() ?? previous
+    }
+
+    public func latestTempo(previous: SignalSample<TempoState>? = nil) -> SignalSample<TempoState>? {
+        tempo.read() ?? previous
+    }
+
+    public func latestDecks(previous: SignalSample<DeckState>? = nil) -> SignalSample<DeckState>? {
+        decks.read() ?? previous
+    }
 
     public func snapshot(previous: SignalSnapshot = SignalSnapshot()) -> SignalSnapshot {
         SignalSnapshot(
