@@ -20,7 +20,7 @@ struct TrackStructure {
         let lowLevel = amplitudeDB(hop.rms) < -50
         quietSeconds = lowLevel ? quietSeconds + hop.seconds : 0
         let silent = quietSeconds > 2
-        if hop.kickVelocity != nil { lastKick = hop.timestamp }
+        if hop.kickVelocity != nil { lastKick = hop.kickTime }
 
         let barFraction = hop.seconds * bpm / 240
         if silent {

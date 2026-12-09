@@ -162,9 +162,21 @@ private final class FeatureAnalyzer {
     private var structure = TrackStructure()
     private var features = AudioFeatures()
     private var sensitivity: Float = 1
-    private var meters: [RollingRange]
-    private var rmsRange: RollingRange
-    private var peakRange: RollingRange
+    /// Per-hop meters; offsets say how far under the mix each band sits when clearly present.
+    private var mix: BandMeter
+    private var peakMeter: BandMeter
+    private var subMeter: BandMeter
+    private var bassMeter: BandMeter
+    private var lowMidMeter: BandMeter
+    private var snareMeter: BandMeter
+    private var vocalMeter: BandMeter
+    private var presenceMeter: BandMeter
+    private var hatsMeter: BandMeter
+    /// The input EQ band comes from the spectrum, measured against the spectrum's full range.
+    private var eqMeter: BandMeter
+    private var spectrumMix: BandMeter
+    /// Jumps on each detected kick and decays, so basslines do not hold the kick meter up.
+    private var kickEnvelope: Float = 0
     private var agcDB: Float = 0
     private var appliedGain: Float = 1
     private var sub: Float = 0
@@ -180,9 +192,19 @@ private final class FeatureAnalyzer {
         self.bus = bus
         spectral = SpectralAnalysis(sampleRate: sampleRate)
         fast = FastAudioAnalysis(rate: sampleRate)
-        meters = Array(repeating: RollingRange(capacity: Int(8 * sampleRate / 512)), count: 9)
-        rmsRange = RollingRange(capacity: 3_000)
-        peakRange = RollingRange(capacity: 3_000)
+        let hops = 1 / fast.hopSeconds
+        let frames = sampleRate / Double(SpectralAnalysis.hopSize)
+        mix = BandMeter(rate: hops, mixOffset: 0)
+        peakMeter = BandMeter(rate: hops, mixOffset: 3, releaseSeconds: 0.03)
+        subMeter = BandMeter(rate: hops, mixOffset: -8)
+        bassMeter = BandMeter(rate: hops, mixOffset: -4)
+        lowMidMeter = BandMeter(rate: hops, mixOffset: -15)
+        snareMeter = BandMeter(rate: hops, mixOffset: -15, releaseSeconds: 0.04)
+        vocalMeter = BandMeter(rate: hops, mixOffset: -16, releaseSeconds: 0.1)
+        presenceMeter = BandMeter(rate: hops, mixOffset: -21)
+        hatsMeter = BandMeter(rate: hops, mixOffset: -27, releaseSeconds: 0.04)
+        eqMeter = BandMeter(rate: frames, mixOffset: -12, attackSeconds: 0.01, releaseSeconds: 0.06)
+        spectrumMix = BandMeter(rate: frames, mixOffset: 0, attackSeconds: 0.01, releaseSeconds: 0.06)
     }
 
     func append(left: Float, right: Float, at time: SignalTime, settings: AudioAnalysisSettings) {
@@ -217,43 +239,50 @@ private final class FeatureAnalyzer {
         features.automaticGainDB = agcDB
         features.lufsShort = max(-120, level + agcDB)
         appliedGain = powf(10, (settings.inputGainDB + agcDB) / 20)
-        let rmsDB = amplitudeDB(hop.rms * appliedGain)
-        let peakDB = amplitudeDB(hop.peak * appliedGain)
-        rmsRange.add(rmsDB)
-        peakRange.add(peakDB)
-        features.rms = rmsRange.normalize(rmsDB)
-        features.peak = peakRange.normalize(peakDB)
+        let gain = appliedGain
+        func feed(_ meter: inout BandMeter, _ amplitude: Float) { meter.add(amplitudeDB(amplitude * gain)) }
+        feed(&mix, hop.rms)
+        feed(&peakMeter, hop.peak)
+        feed(&subMeter, hop.sub)
+        feed(&bassMeter, hop.bass)
+        feed(&lowMidMeter, hop.lowMid)
+        feed(&snareMeter, hop.snare)
+        feed(&vocalMeter, hop.vocal)
+        feed(&presenceMeter, hop.presence)
+        feed(&hatsMeter, hop.hats)
+        let loud = mix.held
+        features.rms = mix.value(mix: loud)
+        features.peak = peakMeter.value(mix: loud)
+        features.energy = features.rms
+        features.sub = subMeter.value(mix: loud)
+        features.bass = bassMeter.value(mix: loud)
+        features.lowMid = lowMidMeter.value(mix: loud)
+        features.snareBody = snareMeter.value(mix: loud)
+        features.vocal = vocalMeter.value(mix: loud)
+        features.presence = presenceMeter.value(mix: loud)
+        features.hatsAir = hatsMeter.value(mix: loud)
+        kickEnvelope *= exp(-Float(hop.seconds) / 0.12)
+        if let velocity = hop.kickVelocity { kickEnvelope = max(kickEnvelope, 0.55 + 0.45 * velocity) }
+        features.kick = kickEnvelope
         features.stereoCorrelation = hop.correlation
         features.stereoWidth = hop.width
-        features.energy = features.rms
         sub += 0.24 * (hop.sub * appliedGain - sub)
         kick += 0.24 * (hop.kick * appliedGain - kick)
 
-        publish(.kick, velocity: hop.kickVelocity, at: hop.timestamp)
-        publish(.snare, velocity: hop.snareVelocity, at: hop.timestamp)
+        publish(.kick, velocity: hop.kickVelocity, at: hop.kickTime)
+        publish(.snare, velocity: hop.snareVelocity, at: hop.snareTime)
         publish(.hat, velocity: hop.hatVelocity, at: hop.timestamp)
     }
 
     private func updateBands(eq: ClosedRange<Double>, at time: SignalTime) {
-        features.sub = normalized(0, sub)
-        features.kick = normalized(1, kick)
-        features.bass = normalized(2, spectral.band(60...250))
-        features.lowMid = normalized(3, spectral.band(250...500))
-        let body = spectral.band(150...250)
-        let crack = spectral.band(1_500...5_000)
-        features.snareBody = normalized(4, sqrt(body * body + crack * crack))
-        features.vocal = normalized(5, spectral.band(200...4_000))
-        features.presence = normalized(6, spectral.band(2_000...6_000))
-        features.hatsAir = normalized(7, spectral.band(6_000...16_000))
-        features.inputEQ = normalized(8, spectral.band(eq))
+        spectrumMix.add(amplitudeDB(spectral.band(20...20_000)))
+        eqMeter.add(amplitudeDB(spectral.band(eq)))
+        // A narrow EQ band holds less of the mix: expect a share in proportion to its width in octaves.
+        let octaves = max(0.1, min(10, Float(log2(max(eq.upperBound, 21) / max(eq.lowerBound, 20)))))
+        let share = 10 * log10f(octaves / 10) - 3
+        features.inputEQ = eqMeter.value(mix: spectrumMix.held - eqMeter.mixOffset + share)
         (features.centroid, features.flatness, features.flux) = spectral.descriptors()
         bus.publish(spectrum: SignalSample(spectral.spectrum(), at: time))
-    }
-
-    private func normalized(_ index: Int, _ value: Float) -> Float {
-        let db = amplitudeDB(value)
-        meters[index].add(db)
-        return meters[index].normalize(db)
     }
 
     private func updateStructure(_ hop: AudioHop, settings: AudioAnalysisSettings) {

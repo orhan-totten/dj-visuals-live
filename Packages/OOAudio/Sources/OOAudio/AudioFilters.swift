@@ -20,6 +20,21 @@ struct Biquad {
         return output
     }
 
+    /// Butterworth high- and low-pass sections, for bands with steep, flat-topped edges.
+    static func highpass(_ hz: Double, rate: Double) -> Self {
+        let omega = 2 * Double.pi * min(hz, rate * 0.45) / rate
+        let alpha = sin(omega) / (2 * 0.7071067811865476)
+        let a0 = 1 + alpha, c = cos(omega)
+        return Biquad((1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, -2 * c / a0, (1 - alpha) / a0)
+    }
+
+    static func lowpass(_ hz: Double, rate: Double) -> Self {
+        let omega = 2 * Double.pi * min(hz, rate * 0.45) / rate
+        let alpha = sin(omega) / (2 * 0.7071067811865476)
+        let a0 = 1 + alpha, c = cos(omega)
+        return Biquad((1 - c) / 2 / a0, (1 - c) / a0, (1 - c) / 2 / a0, -2 * c / a0, (1 - alpha) / a0)
+    }
+
     static func bandpass(_ low: Double, _ high: Double, rate: Double) -> Self {
         let upper = min(rate * 0.49, high)
         guard upper > low else { return Biquad(0, 0, 0, 0, 0) }
@@ -57,6 +72,35 @@ struct LoudnessFilter {
     }
 
     mutating func filter(_ input: Float) -> Float { highpass.filter(shelf.filter(input)) }
+}
+
+/// A band with Butterworth edges: 24 dB/octave with `sharp` false, 48 dB/octave with it true.
+struct SteepBand {
+    private var stages: (Biquad, Biquad, Biquad, Biquad, Biquad, Biquad, Biquad, Biquad)
+
+    init(_ low: Double, _ high: Double, rate: Double, sharp: Bool = false) {
+        let pass = Biquad(1, 0, 0, 0, 0)
+        let hp = Biquad.highpass(low, rate: rate)
+        let lp = high >= rate * 0.45 ? pass : Biquad.lowpass(high, rate: rate)
+        stages = (hp, hp, lp, lp, sharp ? hp : pass, sharp ? hp : pass, sharp ? lp : pass, sharp ? lp : pass)
+    }
+
+    mutating func filter(_ x: Float) -> Float {
+        let a = stages.3.filter(stages.2.filter(stages.1.filter(stages.0.filter(x))))
+        return stages.7.filter(stages.6.filter(stages.5.filter(stages.4.filter(a))))
+    }
+}
+
+/// Peak follower: instant attack, exponential release.
+struct Envelope {
+    private let release: Float
+    private(set) var value: Float = 0
+
+    init(releaseSeconds: Double, rate: Double) { release = Float(exp(-1 / (releaseSeconds * rate))) }
+
+    mutating func follow(_ x: Float) {
+        value = max(abs(x), value * release)
+    }
 }
 
 /// Keeps the tenth and ninetieth percentiles of a sliding dB histogram.
@@ -100,6 +144,71 @@ struct RollingRange {
 
     func normalize(_ db: Float) -> Float {
         min(1, max(0, (db - low) / max(24, high - low)))
+    }
+}
+
+/// One band's meter: 0 at `window` dB under its reference, 1 at the reference.
+/// The reference is the band's own recent loud level, held and released slowly, or the level the
+/// band would have in the current mix, whichever is higher. A quiet band therefore reads quiet,
+/// and a breakdown or room noise is never stretched up to fill the meter.
+struct BandMeter {
+    static let window: Float = 21
+    /// Where a band sits, relative to the whole mix, when it is clearly present.
+    let mixOffset: Float
+    private var history: [Int]
+    private var histogram = [Int](repeating: 0, count: 66)
+    private var index = 0
+    private var count = 0
+    private var updates = 0
+    private(set) var held: Float = -120
+    private var smoothed: Float = -120
+    private let attack: Float
+    private let release: Float
+
+    /// `rate` is updates per second; the loud level is the 90th percentile over `seconds`.
+    init(rate: Double, seconds: Double = 8, mixOffset: Float, attackSeconds: Double = 0.004,
+         releaseSeconds: Double = 0.06) {
+        history = [Int](repeating: 0, count: max(16, Int(rate * seconds)))
+        self.mixOffset = mixOffset
+        attack = Float(min(1, 1 / (rate * attackSeconds)))
+        release = Float(min(1, 1 / (rate * releaseSeconds)))
+        heldRelease = Float(0.75 / rate)
+    }
+
+    private let heldRelease: Float
+
+    /// Adds a level in dBFS and returns the smoothed level.
+    @discardableResult
+    mutating func add(_ db: Float) -> Float {
+        let db = db.isFinite ? max(-120, db) : -120
+        smoothed += (db > smoothed ? attack : release) * (db - smoothed)
+        let bin = min(65, max(0, Int((smoothed + 120) / 2)))
+        if count < history.count { count += 1 } else { histogram[history[index]] -= 1 }
+        history[index] = bin
+        histogram[bin] += 1
+        index = (index + 1) % history.count
+        updates += 1
+        if updates >= 8 {
+            var total = 0
+            let ninetieth = count * 9 / 10
+            for bin in histogram.indices {
+                total += histogram[bin]
+                if total > ninetieth {
+                    let loud = Float(bin * 2 - 120)
+                    // Rise quickly to new material; fall slowly so a breakdown stays quiet.
+                    held = loud > held ? held + 0.5 * (loud - held) : max(loud, held - heldRelease * Float(updates))
+                    break
+                }
+            }
+            updates = 0
+        }
+        return smoothed
+    }
+
+    /// `mix` is the held level of the whole mix; `floor` the quietest level treated as music.
+    func value(mix: Float, floor: Float = -50) -> Float {
+        let reference = max(held, mix + mixOffset, floor + mixOffset)
+        return min(1, max(0, (smoothed - (reference - Self.window)) / Self.window))
     }
 }
 
