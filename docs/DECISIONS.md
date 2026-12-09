@@ -51,3 +51,8 @@
 
 - Modulation sources use stable string IDs in the existing ModSlot schema. Amount is a signed fraction of the destination range. React scales modulation depth and Decay scales release time using their base values. Macro links also read base values, so links can be evaluated in any order.
 - Quantized hits retain their strongest pending velocity until the next beat boundary. Quantized follow slots sample on the boundary. Both respond immediately when tempo is unavailable. A frame can supply a batch of events alongside the latest event in SignalBus.
+## W7 — App UI and Outputs
+
+- Use 1440 × 900 as the default control size and keep all regions available at 1280 × 800. The single-display default is a corner output window. Saved outputs are keyed by stable display UUID and reconnect with their prior assignment and settings.
+- Program monitoring and Syphon consume completed Metal textures. The local Syphon transport is vendored from the upstream Metal-capable revision under its licence. Fixed resolutions refer to emitted frame size. Display presentation fits that raster to the display without stretching it a second time.
+- Start recorder timing with the first submitted video frame. Use a center crop and retain exact, even-sized aspect dimensions. Captured PCM enters separately with a monotonic timestamp so the audio workstream can supply the same capture stream without file I/O on its callback.
