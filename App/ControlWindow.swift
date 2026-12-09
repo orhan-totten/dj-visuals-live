@@ -185,19 +185,28 @@ private struct LibraryColumn: View {
                 .popover(isPresented: $savingPreset, arrowEdge: .trailing) {
                     PresetSaver(session: session) { savingPreset = false }.padding().frame(width: 280)
                 }
-            List {
-                Section("My presets") {
+            // A plain stack, not a List: a List is a native table on macOS, and its own click and
+            // selection handling made dragging a row onto a pad start only some of the time.
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    sectionHeader("My presets")
                     if session.userPresets.isEmpty {
                         Text("Save a look and it appears here. Drag it onto a pad to play it.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
                     }
                     ForEach(session.userPresets) { PresetRow(session: session, preset: $0) }
-                }
-                Section("Factory") {
+                    sectionHeader("Factory").padding(.top, 10)
                     ForEach(ShowCatalog.factory) { PresetRow(session: session, preset: $0) }
                 }
+                .padding(.horizontal, 6)
             }
         }
+    }
+}
+
+private extension LibraryColumn {
+    func sectionHeader(_ title: String) -> some View {
+        Text(title).font(.caption.bold()).foregroundStyle(.secondary).padding(.horizontal, 8).padding(.vertical, 4)
     }
 }
 
@@ -210,8 +219,7 @@ private struct PresetRow: View {
 
     var body: some View {
         let mine = session.isUserPreset(preset)
-        // A plain row rather than a Button: on macOS a button inside a List swallows the mouse-down,
-        // so the drag onto a pad never starts.
+        // A plain row rather than a Button: a button swallows the mouse-down, so a drag never starts.
         HStack {
             if mine {
                 Image(systemName: preset.isFavourite ? "star.fill" : "star").foregroundStyle(.yellow)
@@ -221,12 +229,21 @@ private struct PresetRow: View {
             Spacer()
             EnergyDots(rating: preset.energyRating)
         }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(preset.id == session.working.selectedPreset ? Color.accentColor.opacity(0.3) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 4))
         .contentShape(Rectangle())
         .onTapGesture { session.load(preset) }
         .onDrag { NSItemProvider(object: preset.id.uuidString as NSString) }
-        .listRowBackground(preset.id == session.working.selectedPreset ? Color.accentColor.opacity(0.3) : nil)
         .contextMenu {
             Button("Load into Preview") { session.load(preset) }
+            Menu("Put on pad") {
+                ForEach(1...PresetBank.padsPerBank, id: \.self) { pad in
+                    Button("Pad \(pad)\(session.preset(for: pad).map { " · replaces \($0.name)" } ?? "")") {
+                        session.assign(preset, to: pad)
+                    }
+                }
+            }
             if mine {
                 Button(preset.isFavourite ? "Remove from favourites" : "Add to favourites") { session.favourite(preset) }
                 Button("Update with current look") { session.overwritePreset(preset) }
