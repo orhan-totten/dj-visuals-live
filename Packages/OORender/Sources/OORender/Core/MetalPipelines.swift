@@ -8,6 +8,7 @@ public enum RenderError: Error {
     case encoder(String)
     case commandQueue
     case commandBuffer
+    case unknownScene(String)
 }
 
 /// Compile once before starting the render driver. The same library can be passed to scenes

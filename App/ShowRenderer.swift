@@ -58,19 +58,6 @@ final class RenderExchange: Sendable {
     }
 }
 
-/// A readiness frame graph for the Phase 0 contracts. Production graphs are supplied
-/// by OORender. This adapter keeps the app working with the shared Pulse scene.
-private final class FoundationGraph: FrameGraph {
-    private let scene = PulseScene()
-
-    func resize(to size: CGSize, scale: Float) { scene.resize(to: size, scale: scale) }
-
-    func encode(context: FrameContext, into commandBuffer: any MTLCommandBuffer, target: any MTLTexture) {
-        scene.update(context: context)
-        scene.encode(into: commandBuffer, target: target)
-    }
-}
-
 final class ShowRenderer: @unchecked Sendable {
     private let worker = DispatchQueue(label: "com.onone.visuals.frames", qos: .userInteractive)
     private let timer: DispatchSourceTimer
@@ -83,7 +70,10 @@ final class ShowRenderer: @unchecked Sendable {
     private let isStopped = OSAllocatedUnfairLock(initialState: false)
 
     // Render-queue state.
-    private let graph: any FrameGraph = FoundationGraph()
+    // One production graph per picture so each keeps its own trails and exposure.
+    private let programGraph: LookGraph
+    private let previewGraph: LookGraph
+    private let isolatedGraph: LookGraph
     private let mod: any ModEngine = SignalModPreview()
     private let basePool: OutputTexturePool
     private let monitorPool: OutputTexturePool
@@ -111,13 +101,23 @@ final class ShowRenderer: @unchecked Sendable {
 
     init?(device: any MTLDevice, blitter: OutputBlitter, exchange: RenderExchange, signals: SignalBus,
           recorder: MovieRecorder) {
-        guard let queue = device.makeCommandQueue() else { return nil }
+        guard let queue = device.makeCommandQueue(),
+              let pipelines = try? RenderPipelines(device: device),
+              let programGraph = try? LookGraph(device: device, pipelines: pipelines),
+              let previewGraph = try? LookGraph(device: device, pipelines: pipelines),
+              let isolatedGraph = try? LookGraph(device: device, pipelines: pipelines) else { return nil }
         self.queue = queue
+        self.programGraph = programGraph
+        self.previewGraph = previewGraph
+        self.isolatedGraph = isolatedGraph
         self.device = device
         self.blitter = blitter
         self.exchange = exchange
         self.signals = signals
         self.recorder = recorder
+        for graph in [programGraph, previewGraph, isolatedGraph] {
+            graph.onProblem = { [exchange] problem in exchange.health.withLock { $0.error = problem } }
+        }
         basePool = OutputTexturePool(device: device, capacity: 5)
         monitorPool = OutputTexturePool(device: device)
         previewPool = OutputTexturePool(device: device)
@@ -145,9 +145,14 @@ final class ShowRenderer: @unchecked Sendable {
         let internalSize = CGSize(width: max(64, floor(target.width * CGFloat(scale))),
                                   height: max(64, floor(target.height * CGFloat(scale))))
         if internalSize != graphSize {
-            graph.resize(to: internalSize, scale: scale)
+            programGraph.resize(to: internalSize, scale: scale)
+            isolatedGraph.resize(to: internalSize, scale: scale)
+            previewGraph.resize(to: CGSize(width: 640, height: 360), scale: 1)
             graphSize = internalSize
         }
+        let limit: FlashLimitMode = state.policy == .off ? .off : .strict
+        programGraph.flashLimitMode = limit
+        isolatedGraph.flashLimitMode = limit
 
         guard let raw = basePool.acquire(width: Int(internalSize.width), height: Int(internalSize.height), at: now),
               let program = monitorPool.acquire(width: Int(target.width), height: Int(target.height), at: now),
@@ -164,9 +169,9 @@ final class ShowRenderer: @unchecked Sendable {
         let prior = transitionFrame
 
         var leases = [raw, program, preview]
-        encodeLook(state.program, assets: state.assets, at: now, into: raw, commands: buffer,
+        encodeLook(state.program, graph: programGraph, assets: state.assets, at: now, into: raw, commands: buffer,
                    kickBoost: state.cues.kickBoost && panic == 1)
-        encodeLook(state.preview, assets: state.assets, at: now, into: preview, commands: buffer)
+        encodeLook(state.preview, graph: previewGraph, assets: state.assets, at: now, into: preview, commands: buffer)
         if state.cues.freeze && freeze == nil { freeze = previousBase }
         if !state.cues.freeze { freeze = nil }
 
@@ -230,7 +235,7 @@ final class ShowRenderer: @unchecked Sendable {
                 } else {
                     guard let isolated = auxiliaryPool.acquire(width: Int(internalSize.width),
                                                                height: Int(internalSize.height), at: now) else { continue }
-                    encodeLook(look, assets: state.assets, at: now, into: isolated, commands: buffer)
+                    encodeLook(look, graph: isolatedGraph, assets: state.assets, at: now, into: isolated, commands: buffer)
                     source = isolated
                     leases.append(isolated)
                 }
@@ -288,28 +293,9 @@ final class ShowRenderer: @unchecked Sendable {
         buffer.commit()
     }
 
-    private func encodeLook(_ look: Look, assets: [AssetID: OutputFrame], at time: SignalTime,
+    private func encodeLook(_ look: Look, graph: LookGraph, assets: [AssetID: OutputFrame], at time: SignalTime,
                             into frame: OutputFrame, commands: any MTLCommandBuffer, kickBoost: Bool = false) {
         let params = mod.evaluate(base: look.scene.params, slots: look.scene.modSlots, signals: input, at: time)
-        let brightness = params[.brightness]?.scalar ?? 1
-        if let assetID = look.scene.assets["source"], let texture = assets[assetID]?.texture,
-           look.scene.sceneID == "canvas" {
-            blitter.encode(texture, to: frame.texture, in: commands, aspect: .fit, gain: brightness)
-            return
-        }
-        if look.scene.sceneID == "black" {
-            blitter.encode(nil, to: frame.texture, in: commands, aspect: .fit)
-            return
-        }
-        if look.scene.sceneID == "solid", let color = look.palette.last {
-            let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = frame.texture
-            pass.colorAttachments[0].loadAction = .clear
-            pass.colorAttachments[0].storeAction = .store
-            pass.colorAttachments[0].clearColor = MTLClearColorMake(Double(color.red), Double(color.green), Double(color.blue), 1)
-            commands.makeRenderCommandEncoder(descriptor: pass)?.endEncoding()
-            return
-        }
         var sample = input
         if let audio = sample.audio {
             var value = audio.value
@@ -320,7 +306,7 @@ final class ShowRenderer: @unchecked Sendable {
         let context = FrameContext(signals: sample, params: params, time: time,
                                    beat: input.tempo?.value.beat ?? 0, palette: look.palette,
                                    assets: assets.mapValues(\.texture))
-        graph.encode(context: context, into: commands, target: frame.texture)
+        graph.encode(look, params: params, context: context, into: commands, target: frame.texture)
     }
 
     private func controlledFlash(_ active: Bool, at now: SignalTime, policy: FlashPolicy) -> Bool {

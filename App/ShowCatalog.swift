@@ -25,15 +25,8 @@ enum ShowCatalog {
         Param(id: "vignette", name: "Vignette", default: 0, min: 0, max: 1),
     ]
 
-    static let scenes = [
-        PulseScene.descriptor,
-        SceneDescriptor(id: "canvas", name: "Canvas", category: "Media", params: [
-            Param(id: .fill, name: "Media fit", default: 0.5, min: 0, max: 1),
-            Param(id: .speed, name: "Speed", default: 0.5, min: 0, max: 1),
-        ], modes: ["clean"]),
-        SceneDescriptor(id: "solid", name: "Solid", category: "Utility"),
-        SceneDescriptor(id: "black", name: "Black", category: "Utility"),
-    ]
+    /// Every production scene from OORender, asset scenes first.
+    static let scenes = SceneCatalog.descriptors
 
     struct Palette: Identifiable {
         let name: String
@@ -60,13 +53,21 @@ enum ShowCatalog {
 
     static let factory: [Preset] = [
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b1")!, name: "Night Signal",
-               look: look(scene: PulseScene.descriptor.id, palette: 0), tags: ["ambient"]),
+               look: look(scene: "smoke", palette: 0), tags: ["ambient"]),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b2")!, name: "Hot Glass",
-               look: look(scene: "solid", palette: 1), tags: ["warm"]),
+               look: look(scene: "kaleid", palette: 1), tags: ["warm"]),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b3")!, name: "Ultraviolet",
-               look: look(scene: "solid", palette: 2), tags: ["warm"]),
+               look: look(scene: "geometry", palette: 2), tags: ["build"]),
         Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b4")!, name: "Afterlight",
-               look: look(scene: "solid", palette: 3), tags: ["sunset"]),
+               look: look(scene: "canvas", palette: 3), tags: ["sunset"]),
+        Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b5")!, name: "Cold Front",
+               look: look(scene: "bulb", palette: 4), tags: ["ambient"]),
+        Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b6")!, name: "Acid Lake",
+               look: look(scene: "flow", palette: 5), tags: ["peak"]),
+        Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b7")!, name: "Main Room",
+               look: look(scene: "rig", palette: 0), tags: ["peak"]),
+        Preset(id: UUID(uuidString: "21a6be0c-1531-4f02-b7d3-b790839e73b8")!, name: "Deep Dive",
+               look: look(scene: "dive", palette: 2), tags: ["build"]),
     ]
 
     static func look(scene: String, palette: Int) -> Look {
