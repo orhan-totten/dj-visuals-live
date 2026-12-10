@@ -20,7 +20,9 @@ public final class ObjectScene: VisualScene {
     private let surface: [MTLPixelFormat: any MTLRenderPipelineState]
     private let points: [MTLPixelFormat: any MTLRenderPipelineState]
     private let voxels: [MTLPixelFormat: any MTLRenderPipelineState]
+    private let behind: [MTLPixelFormat: any MTLRenderPipelineState]
     private let depthState: any MTLDepthStencilState
+    private let flatDepth: any MTLDepthStencilState
     private let fallback: ObjectMesh
     private var depth: (any MTLTexture)?
     private var selectedMesh: ObjectMesh?
@@ -29,6 +31,54 @@ public final class ObjectScene: VisualScene {
 
     /// Draws only the model over a see-through background, so it can be layered over another scene as an emblem.
     public var transparentBackground = false
+
+    /// Holds the model at a set angle and zoom instead of turning it, for 3D text that must stay readable.
+    public struct Pose: Sendable, Equatable {
+        /// Turn about the vertical axis and tilt towards the viewer, in radians; 0, 0 faces the camera.
+        public var yaw: Float
+        public var pitch: Float
+        /// Projection scale (what "Scale" sets for a turning model); see `fit(halfExtents:aspect:margin:)`.
+        public var zoom: Float
+        /// How strongly kicks jolt the model (0 = not at all, 1 = as a model emblem).
+        public var kick: Float
+
+        public init(yaw: Float = 0, pitch: Float = 0, zoom: Float = 1, kick: Float = 1) {
+            self.yaw = yaw
+            self.pitch = pitch
+            self.zoom = zoom
+            self.kick = kick
+        }
+    }
+
+    public var pose: Pose?
+
+    /// A see-through picture (premultiplied alpha) drawn over the backdrop and under the model, such as text
+    /// that should sit behind the 3D model. `center` and `size` are fractions of the frame, top-left origin.
+    public struct Layer {
+        public var texture: any MTLTexture
+        public var center: SIMD2<Float>
+        public var size: SIMD2<Float>
+        public var opacity: Float
+
+        public init(texture: any MTLTexture, center: SIMD2<Float> = SIMD2(repeating: 0.5),
+                    size: SIMD2<Float> = SIMD2(repeating: 1), opacity: Float = 1) {
+            self.texture = texture
+            self.center = center
+            self.size = size
+            self.opacity = opacity
+        }
+    }
+
+    /// Drawn behind the model, in order. Set before each `encode`.
+    public var layersBehind: [Layer] = []
+
+    /// The pose zoom that makes a model with these normalised half-extents fill `margin` of a target
+    /// with this width/height aspect, at the camera distance the shader uses.
+    public static func fit(halfExtents: SIMD2<Float>, aspect: Float, margin: Float = 0.8) -> Float {
+        let cameraDistance: Float = 3.35, baseZoom: Float = 2.04
+        let x = halfExtents.x / max(1, aspect), y = halfExtents.y * min(1, aspect)
+        return margin * cameraDistance / (baseZoom * max(x, y, 0.001))
+    }
 
     public init(device: any MTLDevice, library: any MTLLibrary) throws {
         self.device = device
@@ -41,7 +91,15 @@ public final class ObjectScene: VisualScene {
                                         fragment: "ooObjectPoint", depth: .depth32Float)
         voxels = try AssetPass.pipelines(device: device, library: library, vertex: "ooObjectVoxel",
                                         fragment: "ooObjectSurface", depth: .depth32Float)
+        behind = try AssetPass.pipelines(device: device, library: library, vertex: "ooObjectLayerVertex",
+                                         fragment: "ooObjectLayerFragment", depth: .depth32Float,
+                                         premultipliedBlend: true)
         fallback = try ObjectMesh.fallback(device: device)
+        let flat = MTLDepthStencilDescriptor()
+        flat.depthCompareFunction = .always
+        flat.isDepthWriteEnabled = false
+        guard let flatState = device.makeDepthStencilState(descriptor: flat) else { throw AssetSceneError.allocationFailed }
+        flatDepth = flatState
         let descriptor = MTLDepthStencilDescriptor()
         descriptor.depthCompareFunction = .less
         descriptor.isDepthWriteEnabled = true
@@ -74,6 +132,17 @@ public final class ObjectScene: VisualScene {
         uniforms.light = context.assetScalar(Self.light)
         uniforms.kick = AssetSceneClock.kick(in: context)
         uniforms.mode = context.assetMode(in: Self.descriptor)
+        if let pose {
+            uniforms.yaw = pose.yaw
+            uniforms.pitch = pose.pitch
+            uniforms.tilt = 0
+            uniforms.speed = 0
+            uniforms.scale = pose.zoom
+            uniforms.kick *= min(1, max(0, pose.kick))
+        } else {
+            uniforms.yaw = 0.46
+            uniforms.pitch = 0.28
+        }
     }
 
     public func encode(into commandBuffer: any MTLCommandBuffer, target: any MTLTexture) {
@@ -93,6 +162,19 @@ public final class ObjectScene: VisualScene {
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ObjectUniforms>.stride, index: 0)
         if !transparentBackground {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
+        if !layersBehind.isEmpty, let pipeline = behind[target.pixelFormat] {
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setDepthStencilState(flatDepth)
+            for layer in layersBehind where layer.opacity > 0 {
+                var values = LayerUniforms(rect: SIMD4(layer.center.x, layer.center.y, layer.size.x, layer.size.y),
+                                           opacity: min(1, layer.opacity))
+                encoder.setVertexBytes(&values, length: MemoryLayout<LayerUniforms>.stride, index: 0)
+                encoder.setFragmentBytes(&values, length: MemoryLayout<LayerUniforms>.stride, index: 0)
+                encoder.setFragmentTexture(layer.texture, index: 0)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+            }
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<ObjectUniforms>.stride, index: 0)
         }
 
         let mesh = selectedMesh ?? fallback
@@ -123,6 +205,13 @@ public final class ObjectScene: VisualScene {
     }
 }
 
+/// Matches `OOObjectLayer` (32 bytes).
+private struct LayerUniforms {
+    var rect: SIMD4<Float>
+    var opacity: Float
+    var padding: (Float, Float, Float) = (0, 0, 0)
+}
+
 private struct ObjectUniforms {
     var palette = AssetPalette()
     var size = SIMD2<Float>(1, 1)
@@ -134,5 +223,6 @@ private struct ObjectUniforms {
     var light: Float = 0.75
     var kick: Float = 0
     var mode: UInt32 = 0
-    var padding = SIMD2<UInt32>.zero
+    var yaw: Float = 0.46
+    var pitch: Float = 0.28
 }

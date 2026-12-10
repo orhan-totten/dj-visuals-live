@@ -22,6 +22,17 @@ enum TextKeys {
     static let shadow: ParamID = "shadow"
     static let react: ParamID = "react"
     static let reactTo: ParamID = "reactTo"
+    /// "flat" or "3d".
+    static let dimension: ParamID = "dimension"
+    /// 3D extrusion, as a fraction of the letter size.
+    static let thickness: ParamID = "thickness"
+    /// How 3D text turns: one of `Turn`.
+    static let turn: ParamID = "turn"
+    /// The Object scene style 3D text is drawn in (solid, shatter, dust, hologram, slices, voxel).
+    static let look3D: ParamID = "look3D"
+    /// "front" or "behind" logos, 3D model emblems and the Object scene's model.
+    static let stack: ParamID = "stack"
+    static let defaultThickness: Float = 0.35
 
     static let defaultSize: Float = 0.16
     static let defaultReact: Float = 0.6
@@ -86,6 +97,21 @@ enum TextKeys {
         }
     }
 
+    enum Turn: String, CaseIterable {
+        case still, sway, swing, spin
+        var label: String {
+            switch self {
+            case .still: "Facing"
+            case .sway: "Sway"
+            case .swing: "Swing on the beat"
+            case .spin: "Spin"
+            }
+        }
+    }
+
+    static func is3D(_ overlay: Look.Overlay) -> Bool { choice(overlay, dimension) == "3d" }
+    static func isBehind(_ overlay: Look.Overlay) -> Bool { choice(overlay, stack) == "behind" }
+
     static func lines(_ text: String?) -> [String] {
         (text ?? "").split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -118,6 +144,12 @@ enum TextKeys {
     }
 }
 
+/// One drawn text layer: an overlay for the frame graph, and whether it goes behind models and logos.
+struct TextOverlay {
+    var overlay: RenderOverlay
+    var behind: Bool
+}
+
 /// Draws a look's text layers into see-through overlays for the frame graph. Lines are rastered on a
 /// background queue; until a new line is ready the previous one keeps showing. Use only from the render queue.
 final class TextLayers {
@@ -141,6 +173,24 @@ final class TextLayers {
         }
     }
 
+    /// A built 3D line: the GPU mesh plus how to frame it.
+    private final class Solid: @unchecked Sendable {
+        let mesh: ObjectMesh
+        let halfExtents: SIMD2<Float>
+        var lastUsed: Double = 0
+
+        init(mesh: ObjectMesh, halfExtents: SIMD2<Float>) {
+            self.mesh = mesh
+            self.halfExtents = halfExtents
+        }
+    }
+
+    private struct SolidKey: Hashable {
+        let line: String
+        let font: String
+        let thickness: Float
+    }
+
     private struct LineState {
         var key: Key
         var shownAt: SignalTime
@@ -154,6 +204,17 @@ final class TextLayers {
     private struct Inbox {
         var ready: [Key: Atlas] = [:]
         var pending: Set<Key> = []
+        var solids: [SolidKey: Solid] = [:]
+        var pendingSolids: Set<SolidKey> = []
+        /// Lines with nothing to extrude (emoji, symbols the font lacks): not retried every frame.
+        var failedSolids: Set<SolidKey> = []
+    }
+
+    private struct SolidState {
+        var key: SolidKey
+        var solid: Solid?
+        var shownAt: SignalTime
+        var touched = true
     }
 
     private let device: any MTLDevice
@@ -163,23 +224,37 @@ final class TextLayers {
     private let inbox = OSAllocatedUnfairLock(initialState: Inbox())
     private var cache: [Key: Atlas] = [:]
     private var states: [String: LineState] = [:]
+    private var solids: [SolidKey: Solid] = [:]
+    private var solidStates: [String: SolidState] = [:]
+    private var scenes: [String: ObjectScene] = [:]
+    private let factory: SceneFactory
 
     init?(device: any MTLDevice) {
         guard let renderer = try? TextOverlayRenderer(device: device) else { return nil }
         self.device = device
         self.renderer = renderer
+        factory = SceneFactory(device: device)
         // Program and Preview with up to four layers each, plus frames still on the GPU.
-        pool = OutputTexturePool(device: device, capacity: TextKeys.maximumLayers * 2 + 4)
+        pool = OutputTexturePool(device: device, capacity: TextKeys.maximumLayers * 4 + 6)
     }
 
     /// Call once per frame before `overlays`.
     func beginFrame(at now: SignalTime) {
-        let arrived = inbox.withLock { inbox -> [Key: Atlas] in
-            defer { inbox.ready.removeAll() }
-            return inbox.ready
+        let (arrived, built) = inbox.withLock { inbox -> ([Key: Atlas], [SolidKey: Solid]) in
+            defer {
+                inbox.ready.removeAll()
+                inbox.solids.removeAll()
+            }
+            return (inbox.ready, inbox.solids)
         }
         cache.merge(arrived) { _, new in new }
+        solids.merge(built) { _, new in new }
         for key in states.keys { states[key]?.touched = false }
+        for key in solidStates.keys { solidStates[key]?.touched = false }
+        if solids.count > 24 {
+            let cutoff = now.seconds - 20
+            solids = solids.filter { $0.value.lastUsed > cutoff }
+        }
         if cache.count > 48 {
             let cutoff = now.seconds - 20
             cache = cache.filter { $0.value.lastUsed > cutoff }
@@ -189,12 +264,14 @@ final class TextLayers {
     /// Call once per frame after every `overlays` call: forgets layers no look showed this frame.
     func endFrame() {
         states = states.filter(\.value.touched)
+        solidStates = solidStates.filter(\.value.touched)
+        scenes = scenes.filter { solidStates[$0.key] != nil }
     }
 
     /// `role` keeps Program and Preview animations apart. `size` is the graph's internal size.
     func overlays(for look: Look, role: String, size: CGSize, fields: [String: String], signals: SignalSnapshot,
                   events: [SignalSample<SignalEvent>], beat: Double, at now: SignalTime,
-                  into buffer: any MTLCommandBuffer, leases: inout [OutputFrame]) -> [RenderOverlay] {
+                  into buffer: any MTLCommandBuffer, leases: inout [OutputFrame]) -> [TextOverlay] {
         guard look.overlays.contains(where: { $0.kind == .text }) else { return [] }
         let width = Int(size.width), height = Int(size.height)
         guard width > 0, height > 0 else { return [] }
@@ -202,15 +279,22 @@ final class TextLayers {
         let kicked = events.last { $0.value.kind == .kick }
         let kickCount = events.filter { $0.value.kind == .kick }.count
         let audio = signals.audio?.value ?? AudioFeatures()
-        var result: [RenderOverlay] = []
+        var result: [TextOverlay] = []
         var drawn = 0
         for (index, overlay) in look.overlays.enumerated() where overlay.kind == .text {
             guard drawn < TextKeys.maximumLayers else { break }
             drawn += 1
             let opacity = overlay.params[TextKeys.opacity]?.scalar ?? 1
             guard opacity > 0, let line = TextKeys.currentLine(overlay, fields: fields) else { continue }
-            let key = Key(line: line, style: TextKeys.style(overlay))
             let id = "\(role)#\(index)"
+            if TextKeys.is3D(overlay) {
+                if let solid = solidOverlay(overlay, line: line, id: id, look: look, size: size, signals: signals,
+                                            beat: beat, at: now, into: buffer, leases: &leases) {
+                    result.append(TextOverlay(overlay: solid, behind: TextKeys.isBehind(overlay)))
+                }
+                continue
+            }
+            let key = Key(line: line, style: TextKeys.style(overlay))
             var state = states[id] ?? LineState(key: key, shownAt: now)
             if state.key != key {
                 // A new line (or font) restarts the entrance once its atlas is ready.
@@ -253,9 +337,133 @@ final class TextLayers {
             renderer.encode([(atlas.texture, glyphs)], into: buffer, target: target.texture)
             leases.append(target)
             let where_ = TextKeys.Placement(rawValue: TextKeys.choice(overlay, TextKeys.placement) ?? "") ?? .clean
-            result.append(RenderOverlay(texture: target.texture, placement: where_.overlay, premultiplied: true))
+            result.append(TextOverlay(overlay: RenderOverlay(texture: target.texture, placement: where_.overlay,
+                                                             premultiplied: true),
+                                      behind: TextKeys.isBehind(overlay)))
         }
         return result
+    }
+
+    /// 3D text: the line extruded from the font's outlines, lit and moved by the Object scene, in its own box.
+    private func solidOverlay(_ overlay: Look.Overlay, line: String, id: String, look: Look, size: CGSize,
+                              signals: SignalSnapshot, beat: Double, at now: SignalTime,
+                              into buffer: any MTLCommandBuffer, leases: inout [OutputFrame]) -> RenderOverlay? {
+        let thickness = min(1, max(0.05, overlay.params[TextKeys.thickness]?.scalar ?? TextKeys.defaultThickness))
+        let key = SolidKey(line: line, font: TextKeys.style(overlay).fontName,
+                           thickness: (thickness * 20).rounded() / 20)
+        var state = solidStates[id] ?? SolidState(key: key, solid: nil, shownAt: now)
+        if state.key != key {
+            if let ready = solid(for: key, at: now) { state = SolidState(key: key, solid: ready, shownAt: now) }
+        } else if state.solid == nil, let ready = solid(for: key, at: now) {
+            state.solid = ready
+            state.shownAt = now
+        }
+        state.touched = true
+        solidStates[id] = state
+        guard let solid = state.solid else { return nil }
+        solid.lastUsed = now.seconds
+
+        let scene: ObjectScene
+        if let existing = scenes[id] {
+            scene = existing
+        } else {
+            guard let made = try? factory.make(sceneID: ObjectScene.descriptor.id) as? ObjectScene else { return nil }
+            made.transparentBackground = true
+            scenes[id] = made
+            scene = made
+        }
+        try? scene.setMesh(solid.mesh)
+
+        // The box follows the word's shape, in steps so the texture pool can reuse its textures.
+        let ratio = solid.halfExtents.x / max(solid.halfExtents.y, 0.01)
+        let aspect = min(6, max(1, (ratio * 2).rounded() / 2))
+        let width = min(2048, Int(560 * aspect) / 16 * 16)
+        let height = max(16, Int(Float(width) / aspect) / 16 * 16)
+        guard let target = pool.acquire(width: width, height: height, at: now) else { return nil }
+
+        let age = Float(now.seconds - state.shownAt.seconds)
+        let phase = Float(beat) * .pi
+        let turn = TextKeys.Turn(rawValue: TextKeys.choice(overlay, TextKeys.turn) ?? "") ?? .sway
+        var yaw: Float = 0, pitch: Float = 0
+        switch turn {
+        case .still: break
+        case .sway:
+            yaw = 0.32 * sin(phase / 4)
+            pitch = 0.1 * sin(phase / 8)
+        case .swing:
+            yaw = 0.55 * sin(phase / 2)
+            pitch = 0.08 * sin(phase / 4)
+        case .spin:
+            yaw = age * 1.1
+        }
+        let margin: Float = 0.8
+        let react = min(1, max(0, overlay.params[TextKeys.react]?.scalar ?? TextKeys.defaultReact))
+        scene.pose = .init(yaw: yaw, pitch: pitch,
+                           zoom: ObjectScene.fit(halfExtents: solid.halfExtents, aspect: aspect, margin: margin),
+                           kick: react * 0.6)
+        let mode = TextKeys.choice(overlay, TextKeys.look3D) ?? ObjectScene.descriptor.modes[0]
+        scene.update(context: FrameContext(signals: signals,
+                                           params: [AssetSceneInput.mode: .choice(mode), .density: .scalar(0.7),
+                                                    .contrast: .scalar(0.8)],
+                                           time: now, beat: beat, palette: RenderPalette.resolved(look.palette)))
+        scene.encode(into: buffer, target: target.texture)
+        leases.append(target)
+
+        // Frame it: the letters' height on screen matches the Size setting, as flat text does.
+        let frameAspect = Float(size.width / max(1, size.height))
+        let fitted = ObjectScene.fit(halfExtents: solid.halfExtents, aspect: aspect, margin: margin)
+        let letters = solid.halfExtents.y * fitted * 2.04 / 3.35
+        let textSize = overlay.params[TextKeys.size]?.scalar ?? TextKeys.defaultSize
+        var boxHeight = textSize * 1.4 / max(letters, 0.05)
+        var boxWidth = boxHeight * aspect / frameAspect
+        if boxWidth > 0.98 {
+            boxHeight *= 0.98 / boxWidth
+            boxWidth = 0.98
+        }
+        var center = SIMD2(overlay.params[TextKeys.x]?.scalar ?? 0.5, overlay.params[TextKeys.y]?.scalar ?? 0.5)
+        var opacity = overlay.params[TextKeys.opacity]?.scalar ?? 1
+        var grow: Float = 1
+        switch TextEntrance(rawValue: TextKeys.choice(overlay, TextKeys.entrance) ?? "") ?? .fade {
+        case .cut: break
+        case .fade: opacity *= min(1, age / 0.5)
+        case .spring: grow = age >= 1.2 ? 1 : 1 - exp(-6 * age) * cos(11 * age)
+        case .slide:
+            let t = min(1, age / 0.6)
+            center.x -= (1 - t) * (1 - t) * 0.35
+            opacity *= t
+        }
+        let placement = TextKeys.Placement(rawValue: TextKeys.choice(overlay, TextKeys.placement) ?? "") ?? .clean
+        return RenderOverlay(texture: target.texture, placement: placement.overlay, center: center,
+                             size: SIMD2(boxWidth, boxHeight) * max(0.01, grow), opacity: opacity, premultiplied: true)
+    }
+
+    /// The 3D mesh for a line if it is built; otherwise starts building it and returns nil.
+    private func solid(for key: SolidKey, at now: SignalTime) -> Solid? {
+        if let solid = solids[key] {
+            solid.lastUsed = now.seconds
+            return solid
+        }
+        let start = inbox.withLock { inbox -> Bool in
+            if inbox.solids[key] != nil || inbox.pendingSolids.contains(key) || inbox.failedSolids.contains(key) {
+                return false
+            }
+            inbox.pendingSolids.insert(key)
+            return true
+        }
+        guard start else { return nil }
+        let device = SendableMetalDevice(device)
+        builder.async { @Sendable [inbox] in
+            let built: Solid? = TextMesh.make(line: key.line, fontName: key.font, thickness: key.thickness)
+                .flatMap { text in
+                    (try? ObjectMesh(device: device.device, positions: text.positions, indices: text.indices,
+                                     normals: text.normals)).map { Solid(mesh: $0, halfExtents: text.normalizedHalfExtents) }
+                }
+            inbox.withLock { inbox in
+                inbox.pendingSolids.remove(key)
+                if let built { inbox.solids[key] = built } else { inbox.failedSolids.insert(key) }
+            }
+        }
+        return nil
     }
 
     /// The atlas for a line if it is built; otherwise starts building it and returns nil.

@@ -59,6 +59,8 @@ struct ShowSettings: Codable, Equatable, Sendable {
     var remoteGoesLive = true
     /// The six-digit pairing code; made when the remote is first turned on.
     var remoteCode = ""
+    /// Shuffle and Auto pick palettes only from your own (a brand night stays on brand).
+    var ownPalettesOnly = false
 }
 
 struct AutoPilotSettings: Codable, Equatable, Sendable {
@@ -206,5 +208,6 @@ extension ShowSettings {
         remoteEnabled = try values.decodeIfPresent(Bool.self, forKey: .remoteEnabled) ?? remoteEnabled
         remoteGoesLive = try values.decodeIfPresent(Bool.self, forKey: .remoteGoesLive) ?? remoteGoesLive
         remoteCode = try values.decodeIfPresent(String.self, forKey: .remoteCode) ?? remoteCode
+        ownPalettesOnly = try values.decodeIfPresent(Bool.self, forKey: .ownPalettesOnly) ?? ownPalettesOnly
     }
 }

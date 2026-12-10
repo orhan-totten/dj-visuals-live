@@ -152,3 +152,20 @@ Plugging in headphones (or AirPods connecting) moves macOS's sound to a new outp
 - Pairing: a six-digit code, carried in the QR code's URL so scanning pairs straight away, and remembered by the phone. Ten wrong codes in a minute lock the API for a minute. "New code" signs out every phone. This is plain HTTP on a trusted local network, so the code stops strangers and mis-taps; it is not encryption. That is acceptable for preset picking and is why the remote cannot do more.
 - A tap goes straight to the screen by default (Take, with the usual morph). The setting "Goes to Preview" lets the VJ veto instead.
 - If the venue Wi-Fi drops, only the remote stops working; rendering never waits on it. The server runs on its own queue and hands loads to the main actor.
+
+## 3D text (2026-12-10)
+- Any font, extruded from its own outlines with CoreText (`OORender/Text/TextMesh.swift`); no font files or meshes ship with the app. Curves are flattened at 0.4% of the font size.
+- Caps: well-formed glyphs (separate outlines, holes fully inside) are ear-clipped after bridging holes into the outline. Glyphs whose outlines overlap or cross (Didot's 8 is two overlapping strokes) are cut exactly under the non-zero rule into horizontal slabs. Walls are built only where one side is filled and the other empty, so overlaps grow no inner walls. Tests check cap area against the exact fill for six faces.
+- The mesh is drawn by the existing Object scene, so 3D text gets its six looks (solid, shatter, dust, hologram, slices, voxel) and lighting from the palette. A new `ObjectScene.Pose` holds the text facing the audience, with Sway, Swing on the beat, or Spin, instead of the model emblem's tumble. The pose turned two shader constants into uniforms (the old padding slot) and keeps their values when unset.
+- 3D text renders into its own box texture sized to the word's shape, then composites like flat text: same layer and stack options, Size means the same letter height, entrances apply.
+
+## Text behind 3D models and logos (2026-12-10)
+- Each text layer has a Stack setting. "Behind" draws it before logo and model emblems. When the look's scene is Object, it goes inside the scene, between its backdrop and the model (`ObjectScene.layersBehind`), so the model really passes in front of it. The clean output still shows no text.
+
+## Presets bring their own model (2026-12-10)
+- "Keep my media and logo" (Auto tab) also applied to presets loaded by hand, so a pad press kept whichever model, canvas, logos and text were on screen. It now applies only to automatic changes (auto-pilot, track rules, shuffles). A preset you pick yourself (click, pad, MIDI, phone) always loads exactly what was saved.
+
+## Your own palettes (2026-12-10)
+- Saved in `Palettes.json`. Make one from hex codes (paste a line of brand guidelines: every hex code is picked up), colour pickers, the current look, or an imported image's colours.
+- Scenes expect five colours, darkest first (background) to lightest (highlights). Fewer colours are blended to fill the slots, each brand colour landing exactly; more are thinned evenly, keeping the darkest and lightest. Sorting dark to light is on by default and can be turned off.
+- "Shuffle and Auto use only my palettes" keeps a branded night on brand. Logic in `OOAssets/PaletteMaker.swift`, tested there.

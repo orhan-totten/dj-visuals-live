@@ -40,16 +40,20 @@ final class LookGraph {
     /// `params` are the look's scene params after modulation. `overlays` are its logos and text, drawn
     /// inside the graph so they pass the flash limiter and can sit inside the effects.
     func encode(_ look: Look, params: [ParamID: ParamValue], context: FrameContext, meshes: [AssetID: ObjectMesh] = [:],
-                overlays: [RenderOverlay] = [], into commands: any MTLCommandBuffer, target: any MTLTexture) {
+                overlays: [RenderOverlay] = [], behindModel: [ObjectScene.Layer] = [],
+                into commands: any MTLCommandBuffer, target: any MTLTexture) {
         guard let a = scene(look.scene.sceneID, cached: &primary) else { return }
-        Self.applyModel(look.scene, to: a, meshes: meshes)
+        // The clean output shows no text, behind the model included.
+        let behind = assignment == .clean ? [] : behindModel
+        Self.applyModel(look.scene, to: a, meshes: meshes, behind: behind)
         let hasMedia = look.scene.assets[AssetSceneInput.source] != nil
         var sceneLook = look.scene
         sceneLook.params = params
         var render = RenderLook(a: RenderScene(a, look: sceneLook, bypassAutoExposure: hasMedia),
                                 palette: look.palette, overlays: overlays, effects: Self.effects(from: params))
         if let layerLook = look.layer, let b = scene(layerLook.scene.sceneID, cached: &layer) {
-            Self.applyModel(layerLook.scene, to: b, meshes: meshes)
+            Self.applyModel(layerLook.scene, to: b, meshes: meshes,
+                            behind: look.scene.sceneID == ObjectScene.descriptor.id ? [] : behind)
             render.b = RenderScene(b, look: layerLook.scene)
             // Manual 0.5 puts the blend at full strength; the layer's opacity scales it.
             render.mix = .manual(0.5)
@@ -63,9 +67,11 @@ final class LookGraph {
     }
 
     /// Object scenes show the look's imported model, or their built-in shape while it loads or when none is set.
-    private static func applyModel(_ look: SceneLook, to scene: any VisualScene, meshes: [AssetID: ObjectMesh]) {
+    private static func applyModel(_ look: SceneLook, to scene: any VisualScene, meshes: [AssetID: ObjectMesh],
+                                   behind: [ObjectScene.Layer] = []) {
         guard let object = scene as? ObjectScene else { return }
         try? object.setMesh(look.assets[ShowSession.modelSlot].flatMap { meshes[$0] })
+        object.layersBehind = behind
     }
 
     private func scene(_ id: String, cached: inout (id: String, scene: any VisualScene)?) -> (any VisualScene)? {
@@ -104,4 +110,11 @@ final class LookGraph {
         fx.brightness = value(.brightness, 1)
         return fx
     }
+}
+
+/// A look's overlays for one frame: those the frame graph lays on top, and text drawn inside an Object
+/// scene behind its model.
+struct LookOverlays {
+    var overlays: [RenderOverlay] = []
+    var behindModel: [ObjectScene.Layer] = []
 }

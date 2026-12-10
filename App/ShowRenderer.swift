@@ -395,7 +395,7 @@ final class ShowRenderer: @unchecked Sendable {
     /// A look's logos (in look order) then its text layers, as frame-graph overlays for a picture of `size`.
     private func overlays(for look: Look, role: String, size: CGSize, assets: [AssetID: OutputFrame],
                           fields: [String: String], beat: Double, at now: SignalTime, into buffer: any MTLCommandBuffer,
-                          leases: inout [OutputFrame]) -> [RenderOverlay] {
+                          leases: inout [OutputFrame]) -> LookOverlays {
         let aspect = Float(size.width / max(1, size.height))
         var result: [RenderOverlay] = []
         for overlay in look.overlays where overlay.kind == .emblem {
@@ -410,11 +410,19 @@ final class ShowRenderer: @unchecked Sendable {
                 size: SIMD2(fraction * min(1, relative), fraction * min(1, 1 / relative)), opacity: opacity))
             leases.append(logo)
         }
-        if let textLayers {
-            result += textLayers.overlays(for: look, role: role, size: size, fields: fields, signals: input,
-                                          events: frameEvents, beat: beat, at: now, into: buffer, leases: &leases)
+        let text = textLayers?.overlays(for: look, role: role, size: size, fields: fields, signals: input,
+                                        events: frameEvents, beat: beat, at: now, into: buffer, leases: &leases) ?? []
+        let front = text.filter { !$0.behind }.map(\.overlay)
+        let behind = text.filter(\.behind).map(\.overlay)
+        // "Behind" text goes inside an Object scene, between its backdrop and the model; with no Object
+        // scene it is simply drawn before the logos and model emblems.
+        let object = ObjectScene.descriptor.id
+        if !behind.isEmpty, look.scene.sceneID == object || look.layer?.scene.sceneID == object {
+            let layers = behind.map { ObjectScene.Layer(texture: $0.texture, center: $0.center, size: $0.size,
+                                                        opacity: $0.opacity) }
+            return LookOverlays(overlays: result + front, behindModel: layers)
         }
-        return result
+        return LookOverlays(overlays: behind + result + front)
     }
 
     /// Tempo arrives at ~30 Hz; carry the beat forward to this frame's time so beat-synced motion is smooth.
@@ -428,7 +436,7 @@ final class ShowRenderer: @unchecked Sendable {
     private var controllerValues: [String: Float] { exchange.controllers.withLock { $0 } }
 
     private func encodeLook(_ look: Look, graph: LookGraph, mod: ModulationMatrix, assets: [AssetID: OutputFrame],
-                            meshes: [AssetID: ObjectMesh] = [:], overlays: [RenderOverlay] = [], at time: SignalTime,
+                            meshes: [AssetID: ObjectMesh] = [:], overlays: LookOverlays = LookOverlays(), at time: SignalTime,
                             into frame: OutputFrame, commands: any MTLCommandBuffer, kickBoost: Bool = false) {
         let params = mod.evaluate(base: look.scene.params, slots: look.scene.modSlots.mapValues(ModSourceOption.migrated),
                                   signals: input, controllerValues: controllerValues, events: frameEvents, at: time)
@@ -442,8 +450,8 @@ final class ShowRenderer: @unchecked Sendable {
         let context = FrameContext(signals: sample, params: params, time: time,
                                    beat: beatPosition(at: time), palette: look.palette,
                                    assets: assets.mapValues(\.texture))
-        graph.encode(look, params: params, context: context, meshes: meshes, overlays: overlays, into: commands,
-                     target: frame.texture)
+        graph.encode(look, params: params, context: context, meshes: meshes, overlays: overlays.overlays,
+                     behindModel: overlays.behindModel, into: commands, target: frame.texture)
     }
 
     private func controlledFlash(_ active: Bool, at now: SignalTime, policy: FlashPolicy) -> Bool {

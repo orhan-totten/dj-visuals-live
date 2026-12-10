@@ -136,7 +136,8 @@ struct AssetPass {
     static func pipelines(device: any MTLDevice, library: any MTLLibrary,
                           vertex: String = "ooAssetFullscreen", fragment: String,
                           formats: [MTLPixelFormat] = assetTargetFormats,
-                          depth: MTLPixelFormat = .invalid, fragmentLibrary: (any MTLLibrary)? = nil) throws -> [MTLPixelFormat: any MTLRenderPipelineState]
+                          depth: MTLPixelFormat = .invalid, fragmentLibrary: (any MTLLibrary)? = nil,
+                          premultipliedBlend: Bool = false) throws -> [MTLPixelFormat: any MTLRenderPipelineState]
     {
         let vertexFunction = try assetFunction(library, vertex)
         let fragmentFunction = try assetFunction(fragmentLibrary ?? library, fragment)
@@ -146,6 +147,14 @@ struct AssetPass {
         descriptor.fragmentFunction = fragmentFunction
         descriptor.depthAttachmentPixelFormat = depth
         var pipelines: [MTLPixelFormat: any MTLRenderPipelineState] = [:]
+        if premultipliedBlend {
+            let colour = descriptor.colorAttachments[0]!
+            colour.isBlendingEnabled = true
+            colour.sourceRGBBlendFactor = .one
+            colour.sourceAlphaBlendFactor = .one
+            colour.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            colour.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        }
         for format in formats {
             descriptor.colorAttachments[0].pixelFormat = format
             pipelines[format] = try device.makeRenderPipelineState(descriptor: descriptor)

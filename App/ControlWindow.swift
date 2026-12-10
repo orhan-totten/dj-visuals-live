@@ -365,8 +365,12 @@ private struct AssetTile: View {
             return [("Use as 3D object", "cube", { session.useModel(asset) }),
                     ("Add as spinning 3D emblem", "rotate.3d", { session.useAsset(asset, asEmblem: true) })]
         }
-        return [("Use as canvas", "photo", { session.useAsset(asset, asEmblem: false) }),
-                ("Add as emblem", "seal", { session.useAsset(asset, asEmblem: true) })]
+        var choices = [("Use as canvas", "photo", { session.useAsset(asset, asEmblem: false) }),
+                       ("Add as emblem", "seal", { session.useAsset(asset, asEmblem: true) })]
+        if let draft = session.paletteDraft(from: asset) {
+            choices.append(("Make a palette from its colours", "paintpalette", { session.editingPalette = draft }))
+        }
+        return choices
     }
 }
 
@@ -621,21 +625,7 @@ private struct Inspector: View {
         Divider()
         TextInLook(session: session)
         Divider()
-        Text("Palette").font(.headline)
-        ForEach(ShowCatalog.palettes) { palette in
-            Button { session.editLook { $0.palette = palette.colors } } label: {
-                HStack(spacing: 0) {
-                    ForEach(palette.colors.indices, id: \.self) { index in
-                        let color = palette.colors[index]
-                        Rectangle().fill(Color(red: Double(color.red), green: Double(color.green), blue: Double(color.blue)))
-                    }
-                }
-                .frame(height: 18)
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-                .overlay(alignment: .leading) { Text(palette.name).font(.caption2).padding(.leading, 4).shadow(radius: 2) }
-            }
-            .buttonStyle(.plain)
-        }
+        PaletteSection(session: session)
         Divider()
         HStack {
             Button("Shuffle (X)") { session.perform(.shuffle) }
@@ -884,19 +874,44 @@ private struct TextLayerEditor: View {
                     ForEach(faces, id: \.postScriptName) { Text($0.styleName).tag($0.postScriptName) }
                 }
             }
-            choice("Motion", TextKeys.motion, TextMotion.allCases.map { ($0.rawValue, $0.label) }, TextMotion.steady.rawValue)
+            let solid = TextKeys.is3D(overlay)
+            Picker("Depth", selection: Binding(get: { solid ? "3d" : "flat" },
+                                               set: { session.setOverlay(index, TextKeys.dimension, choice: $0) })) {
+                Text("Flat").tag("flat")
+                Text("3D").tag("3d")
+            }
+            .pickerStyle(.segmented)
+            .help("3D extrudes the letters from the font itself and lights them with the palette")
+            if solid {
+                choice("3D look", TextKeys.look3D, ObjectScene.descriptor.modes.map { ($0, $0.capitalized) },
+                       ObjectScene.descriptor.modes[0])
+                    .help("Shatter, Dust and Voxel break the letters apart with the kick")
+                choice("Turn", TextKeys.turn, TextKeys.Turn.allCases.map { ($0.rawValue, $0.label) },
+                       TextKeys.Turn.sway.rawValue)
+                slider("Thickness", TextKeys.thickness, TextKeys.defaultThickness, 0.05...1)
+            } else {
+                choice("Motion", TextKeys.motion, TextMotion.allCases.map { ($0.rawValue, $0.label) }, TextMotion.steady.rawValue)
+                choice("Colour", TextKeys.colour, TextColouring.allCases.map { ($0.rawValue, $0.label) },
+                       TextColouring.white.rawValue)
+            }
             choice("Entrance", TextKeys.entrance, TextEntrance.allCases.map { ($0.rawValue, $0.label) },
                    TextEntrance.fade.rawValue)
-            choice("Colour", TextKeys.colour, TextColouring.allCases.map { ($0.rawValue, $0.label) },
-                   TextColouring.white.rawValue)
             choice("Layer", TextKeys.placement, TextKeys.Placement.allCases.map { ($0.rawValue, $0.label) },
                    TextKeys.Placement.clean.rawValue)
                 .help(TextKeys.Placement.allCases.map { "\($0.label): \($0.help)" }.joined(separator: ". "))
-            HStack {
-                Toggle("Outline", isOn: Binding(get: { TextKeys.toggle(overlay, TextKeys.outline) },
-                                                set: { session.setOverlay(index, TextKeys.outline, toggle: $0) }))
-                Toggle("Shadow", isOn: Binding(get: { TextKeys.toggle(overlay, TextKeys.shadow) },
-                                               set: { session.setOverlay(index, TextKeys.shadow, toggle: $0) }))
+            Picker("Stack", selection: Binding(get: { TextKeys.isBehind(overlay) ? "behind" : "front" },
+                                               set: { session.setOverlay(index, TextKeys.stack, choice: $0) })) {
+                Text("In front of 3D models and logos").tag("front")
+                Text("Behind 3D models and logos").tag("behind")
+            }
+            .help("Behind puts the text under logo and model emblems, and in the Object scene behind its model")
+            if !solid {
+                HStack {
+                    Toggle("Outline", isOn: Binding(get: { TextKeys.toggle(overlay, TextKeys.outline) },
+                                                    set: { session.setOverlay(index, TextKeys.outline, toggle: $0) }))
+                    Toggle("Shadow", isOn: Binding(get: { TextKeys.toggle(overlay, TextKeys.shadow) },
+                                                   set: { session.setOverlay(index, TextKeys.shadow, toggle: $0) }))
+                }
             }
             let y = overlay.params[TextKeys.y]?.scalar ?? 0.5
             Picker("Position", selection: Binding(
@@ -1160,6 +1175,167 @@ private struct OutputPanel: View {
             Text("Problems").font(.headline)
             ForEach(session.problems, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
         }
+    }
+}
+
+// MARK: - Palettes
+
+private struct PaletteSection: View {
+    @Bindable var session: ShowSession
+
+    var body: some View {
+        HStack {
+            Text("Palette").font(.headline)
+            Spacer()
+            Button("New palette…") {
+                session.editingPalette = SavedPalette(name: "", colors: session.working.preview.palette)
+            }
+            .controlSize(.small)
+            .help("Type your brand's hex codes, pick colours, or start from this look's colours")
+        }
+        if !session.savedPalettes.isEmpty {
+            Text("Yours").font(.caption).foregroundStyle(.secondary)
+            ForEach(session.savedPalettes) { palette in
+                strip(palette.name, palette.colors)
+                    .contextMenu {
+                        Button("Edit…") { session.editingPalette = palette }
+                        Button("Delete", role: .destructive) { session.deletePalette(palette) }
+                    }
+                    .help("Click to use · right-click to edit or delete")
+            }
+            Toggle("Shuffle and Auto use only my palettes", isOn: Binding(
+                get: { session.settings.ownPalettesOnly }, set: { session.setOwnPalettesOnly($0) }))
+                .help("Keeps a branded night on brand when looks change by themselves")
+            Text("Built in").font(.caption).foregroundStyle(.secondary)
+        }
+        ForEach(ShowCatalog.palettes) { palette in strip(palette.name, palette.colors) }
+            .sheet(item: $session.editingPalette) { draft in
+                PaletteEditor(session: session, draft: draft)
+            }
+    }
+
+    private func strip(_ name: String, _ colors: [PaletteColor]) -> some View {
+        let current = session.working.preview.palette == colors
+        return Button { session.editLook { $0.palette = colors } } label: {
+            PaletteStrip(colors: colors)
+                .frame(height: 18)
+                .overlay(alignment: .leading) { Text(name).font(.caption2).padding(.leading, 4).shadow(radius: 2) }
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(current ? Color.accentColor : .clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct PaletteStrip: View {
+    let colors: [PaletteColor]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(colors.indices, id: \.self) { Rectangle().fill(colors[$0].swiftUI) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+}
+
+private extension PaletteColor {
+    var swiftUI: Color { Color(.sRGB, red: Double(red), green: Double(green), blue: Double(blue)) }
+
+    init(_ color: Color) {
+        let ns = NSColor(color).usingColorSpace(.sRGB) ?? .black
+        self.init(red: Float(ns.redComponent), green: Float(ns.greenComponent), blue: Float(ns.blueComponent))
+    }
+}
+
+/// Make or change a palette: up to eight colours, as hex codes or picked, turned into the five a scene uses.
+private struct PaletteEditor: View {
+    let session: ShowSession
+    let draft: SavedPalette
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var colors: [PaletteColor] = []
+    @State private var hexes: [String] = []
+    @State private var pasted = ""
+    @State private var sortDarkToLight = true
+
+    private var result: [PaletteColor] { PaletteMaker.scenePalette(from: colors, keepOrder: !sortDarkToLight) }
+    private var isNew: Bool { !session.savedPalettes.contains { $0.id == draft.id } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(isNew ? "New palette" : "Edit palette").font(.headline)
+            TextField("Name", text: $name, prompt: Text("Brand name"))
+            HStack {
+                TextField("Paste hex codes", text: $pasted, prompt: Text("#E30613  #1D1D1B  #FFFFFF"))
+                    .onSubmit(addPasted)
+                Button("Add", action: addPasted).disabled(PaletteMaker.colors(inText: pasted).isEmpty)
+            }
+            .help("Paste from your brand guidelines: every hex code in the text is added")
+            ForEach(colors.indices, id: \.self) { index in
+                HStack {
+                    ColorPicker("", selection: Binding(get: { colors[index].swiftUI }, set: { color in
+                        colors[index] = PaletteColor(color)
+                        hexes[index] = PaletteMaker.hex(colors[index])
+                    }), supportsOpacity: false)
+                    .labelsHidden()
+                    TextField("Hex", text: Binding(get: { hexes[index] }, set: { text in
+                        hexes[index] = text
+                        if let color = PaletteMaker.color(hex: text) { colors[index] = color }
+                    }))
+                    .font(.body.monospaced())
+                    .frame(width: 100)
+                    Button { remove(index) } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless).disabled(colors.count <= 1)
+                }
+            }
+            Button("Add colour") { append(PaletteColor(red: 1, green: 1, blue: 1)) }
+                .disabled(colors.count >= 8)
+            Toggle("Sort dark to light", isOn: $sortDarkToLight)
+                .help("Scenes use the first colour as the background and the last for highlights. Turn off to set the order yourself")
+            VStack(alignment: .leading, spacing: 3) {
+                Text("What the scenes get").font(.caption).foregroundStyle(.secondary)
+                PaletteStrip(colors: result).frame(height: 26)
+                Text("Background → highlights. Fewer than five colours are blended to fill the gaps.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            HStack {
+                if !isNew {
+                    Button("Delete", role: .destructive) {
+                        session.deletePalette(draft)
+                        dismiss()
+                    }
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save and use") {
+                    session.savePalette(SavedPalette(id: draft.id, name: name, colors: result))
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(colors.isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 360)
+        .onAppear {
+            name = draft.name
+            colors = draft.colors.isEmpty ? [PaletteColor(red: 0.05, green: 0.05, blue: 0.06)] : draft.colors
+            hexes = colors.map(PaletteMaker.hex)
+        }
+    }
+
+    private func addPasted() {
+        for color in PaletteMaker.colors(inText: pasted) where colors.count < 8 { append(color) }
+        pasted = ""
+    }
+
+    private func append(_ color: PaletteColor) {
+        colors.append(color)
+        hexes.append(PaletteMaker.hex(color))
+    }
+
+    private func remove(_ index: Int) {
+        colors.remove(at: index)
+        hexes.remove(at: index)
     }
 }
 
@@ -1537,6 +1713,7 @@ private struct AutoPanel: View {
                                                               set: { value in session.setAutoPilot { $0.energyAware = value } }))
             .help("Breakdowns pick calm looks, drops pick high-energy looks")
         Toggle("Keep my media and logo", isOn: Binding(get: { session.lockAssets }, set: { session.lockAssets = $0 }))
+            .help("Auto changes keep the current model, canvas, logos and text. Presets you pick yourself always bring their own")
         Divider()
         Text("Track rules").font(.headline)
         Text("\(session.trackRules.rules.count) rule\(session.trackRules.rules.count == 1 ? "" : "s"). "

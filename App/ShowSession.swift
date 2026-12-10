@@ -46,6 +46,10 @@ final class ShowSession: @preconcurrency ControlRouter {
     var debugVisible = false
     var onboarding = false
     var settingsVisible = false
+    /// Your palettes, saved in Palettes.json.
+    var savedPalettes: [SavedPalette] = []
+    /// The palette open in the palette editor, if any.
+    var editingPalette: SavedPalette?
     /// The phone/iPad preset remote's server, while it is turned on.
     var remoteServer: PresetRemoteServer?
     var remoteState: PresetRemoteServer.State = .stopped
@@ -142,6 +146,7 @@ final class ShowSession: @preconcurrency ControlRouter {
                 return fallback
             }
         }
+        savedPalettes = load([SavedPalette](), "Palettes.json")
         let loadedSettings = load(ShowSettings(), "Settings.json")
         settings = loadedSettings
         let previous = load(WorkingShow(look: ShowCatalog.factory[0].look), "WorkingShow.json")
@@ -339,7 +344,7 @@ final class ShowSession: @preconcurrency ControlRouter {
             look.scene.mode = scene.modes.first
             look.scene.params = look.scene.params.filter { shared.contains($0.key) }
             look.scene.modSlots = look.scene.modSlots.filter { shared.contains($0.key) }
-            if !lockAssets, let palette = ShowCatalog.palettes.randomElement(using: &random) { look.palette = palette.colors }
+            if !lockAssets, let palette = shufflePalettes.randomElement(using: &random) { look.palette = palette }
             sendToProgram(look, label: scene.name)
         } else {
             let library = PresetLibrary(entries: presets.map { preset in
@@ -425,13 +430,14 @@ final class ShowSession: @preconcurrency ControlRouter {
         } catch { report("Rules · \(error.localizedDescription)") }
     }
 
-    func applyingLocks(_ new: Look, over old: Look) -> Look {
+    /// `keepMedia` holds the current model, canvas, logos and text; by default only automatic changes keep them.
+    func applyingLocks(_ new: Look, over old: Look, keepMedia: Bool? = nil) -> Look {
         var look = new
         for id in lockedParameters {
             look.scene.params[id] = old.scene.params[id]
             look.scene.modSlots[id] = old.scene.modSlots[id]
         }
-        if lockAssets {
+        if keepMedia ?? lockAssets {
             look.scene.assets = old.scene.assets
             look.overlays = old.overlays
             if let oldLayer = old.layer { look.layer?.scene.assets = oldLayer.scene.assets }
@@ -698,7 +704,8 @@ final class ShowSession: @preconcurrency ControlRouter {
     }
 
     func load(_ preset: Preset) {
-        editLook { look in look = applyingLocks(preset.look, over: look) }
+        // A preset you pick yourself always brings its own model, media, logos and text.
+        editLook { look in look = applyingLocks(preset.look, over: look, keepMedia: false) }
         working.selectedPreset = preset.id
     }
 
@@ -1139,7 +1146,7 @@ extension ShowSession {
                     look.scene.sceneID = scene.id
                     look.scene.mode = scene.modes.first
                 }
-                if let palette = ShowCatalog.palettes.randomElement() { look.palette = palette.colors }
+                if let palette = shufflePalettes.randomElement() { look.palette = palette }
             }
         case .rollScene:
             let scene = selectedScene
@@ -1154,7 +1161,7 @@ extension ShowSession {
                 for param in ShowCatalog.macros where !lockedParameters.contains(param.id) {
                     look.scene.params[param.id] = .scalar(.random(in: param.min...param.max))
                 }
-                if let palette = ShowCatalog.palettes.randomElement() { look.palette = palette.colors }
+                if let palette = shufflePalettes.randomElement() { look.palette = palette }
             }
         case .swapAB:
             editLook { look in

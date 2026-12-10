@@ -6,7 +6,7 @@ struct OOObject {
     float scale, tilt, amount, light;
     float kick;
     uint mode;
-    uint2 padding;
+    float yaw, pitch;
 };
 
 struct OOObjectVertex {
@@ -27,8 +27,8 @@ struct OOObjectDot {
 };
 
 float3 ooObjectTurn(float3 p, constant OOObject &u) {
-    p.xz = ooRotate(p.xz, 0.46 + u.time * u.speed + u.kick * 0.58);
-    p.yz = ooRotate(p.yz, 0.28 + u.tilt + 0.16 * sin(u.time * 0.4 * u.speed) - u.kick * 0.27);
+    p.xz = ooRotate(p.xz, u.yaw + u.time * u.speed + u.kick * 0.58);
+    p.yz = ooRotate(p.yz, u.pitch + u.tilt + 0.16 * sin(u.time * 0.4 * u.speed) - u.kick * 0.27);
     return p;
 }
 
@@ -134,5 +134,26 @@ fragment float4 ooObjectSurface(OOObjectRaster in [[stage_in]], constant OOObjec
         lit += u.palette[4].rgb * (1 - smoothstep(0.0, 0.075, slab)) * 0.28;
     }
     return float4(lit, 1);
+}
+
+struct OOObjectLayer {
+    float4 rect;     // centre x, y and size w, h, in top-left UV
+    float opacity;
+};
+
+struct OOObjectLayerRaster {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex OOObjectLayerRaster ooObjectLayerVertex(uint id [[vertex_id]], constant OOObjectLayer &layer [[buffer(0)]]) {
+    float2 corner = float2(id & 1, id >> 1);
+    float2 uv = layer.rect.xy + (corner - 0.5) * layer.rect.zw;
+    return { float4(uv.x * 2 - 1, 1 - uv.y * 2, 0.999, 1), corner };
+}
+
+fragment float4 ooObjectLayerFragment(OOObjectLayerRaster in [[stage_in]], texture2d<float> image [[texture(0)]],
+                                      constant OOObjectLayer &layer [[buffer(0)]]) {
+    return image.sample(ooSampler, in.uv) * layer.opacity;
 }
 """
