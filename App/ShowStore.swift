@@ -53,6 +53,12 @@ struct ShowSettings: Codable, Equatable, Sendable {
     /// Render rate in frames per second; 0 matches the display. 30 saves battery.
     var frameRate = 30
     static let frameRates = [24, 30, 60, 0]
+    /// Phone/iPad preset remote over the local network. Off unless turned on.
+    var remoteEnabled = false
+    /// A tap on the remote goes straight to the screen (true) or into Preview (false).
+    var remoteGoesLive = true
+    /// The six-digit pairing code; made when the remote is first turned on.
+    var remoteCode = ""
 }
 
 struct AutoPilotSettings: Codable, Equatable, Sendable {
@@ -197,5 +203,8 @@ extension ShowSettings {
         autoPilot = (try? values.decodeIfPresent(AutoPilotSettings.self, forKey: .autoPilot)) ?? autoPilot
         frameRate = try values.decodeIfPresent(Int.self, forKey: .frameRate)
             .flatMap { Self.frameRates.contains($0) ? $0 : nil } ?? frameRate
+        remoteEnabled = try values.decodeIfPresent(Bool.self, forKey: .remoteEnabled) ?? remoteEnabled
+        remoteGoesLive = try values.decodeIfPresent(Bool.self, forKey: .remoteGoesLive) ?? remoteGoesLive
+        remoteCode = try values.decodeIfPresent(String.self, forKey: .remoteCode) ?? remoteCode
     }
 }

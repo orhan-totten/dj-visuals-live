@@ -485,7 +485,7 @@ The output window answers only to `Esc` (exit fullscreen) and `F`/double-click (
 - **Panic** (double-Esc / MIDI) always works, even while a shader is compiling.
 - **Never crash the output:** scene/shader/asset errors fall back to the last good frame and then to a safe scene, logged to a "Problems" panel. Watchdog: if the render thread stalls > 500 ms, the output shows the last good frame and the renderer restarts.
 - **Thermal/perf governor:** if fps drops below target for 2 s, step down the internal render scale, then particle counts, before frames drop. Visible in the status bar.
-- **No network needed** at runtime. No telemetry.
+- **No network needed** at runtime. No telemetry. The only exception is the opt-in preset remote, which listens on the local network so a phone or iPad can load saved presets (see DECISIONS.md).
 - Autosave of the working state every 30 s; restore on relaunch after a crash ("restore last show?").
 
 ---

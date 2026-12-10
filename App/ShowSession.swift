@@ -46,6 +46,9 @@ final class ShowSession: @preconcurrency ControlRouter {
     var debugVisible = false
     var onboarding = false
     var settingsVisible = false
+    /// The phone/iPad preset remote's server, while it is turned on.
+    var remoteServer: PresetRemoteServer?
+    var remoteState: PresetRemoteServer.State = .stopped
     var showProblems = false
     var restorePrompt = false
     var limiterReminder = false
@@ -224,6 +227,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         controllerProfiles = (try? ControllerProfile.bundledProfiles()) ?? []
         if let rules = try? TrackRules.load(from: store.root.appending(path: "Rules.json")) { trackRules = rules }
         registerLibraryFonts()
+        if settings.remoteEnabled { startRemote() }
         applyControllerProfile()
         configureAutoPilot()
         refreshInputs()
@@ -518,6 +522,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         if now.seconds - lastMetadata.seconds >= 1 {
             lastMetadata = now
             refreshInputs()
+            updateRemoteCatalog()
         }
         if now.seconds - lastWrite.seconds >= 30 { autosave() }
     }

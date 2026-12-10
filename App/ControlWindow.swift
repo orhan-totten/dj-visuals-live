@@ -1149,6 +1149,8 @@ private struct OutputPanel: View {
             Slider(value: $session.settings.morphSeconds, in: 0...8)
         }
         Divider()
+        RemotePanel(session: session)
+        Divider()
         HStack {
             Button(session.recording ? "Stop recording" : "Record (R)") { session.toggleRecording() }
             Button("Still (S)") { session.perform(.saveStill) }
@@ -1157,6 +1159,58 @@ private struct OutputPanel: View {
             Divider()
             Text("Problems").font(.headline)
             ForEach(session.problems, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+        }
+    }
+}
+
+// MARK: - Phone/iPad preset remote
+
+private struct RemotePanel: View {
+    @Bindable var session: ShowSession
+
+    var body: some View {
+        Text("Remote").font(.headline)
+        Toggle("Let a phone or iPad pick presets", isOn: Binding(get: { session.settings.remoteEnabled },
+                                                                 set: { session.setRemote(enabled: $0) }))
+        Text("Anyone on the same Wi-Fi with the code can load your saved presets, and nothing else: no settings, effects, blackout or outputs. Nothing leaves your local network.")
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        if session.settings.remoteEnabled {
+            Picker("A tap on the remote", selection: Binding(get: { session.settings.remoteGoesLive },
+                                                             set: { session.setRemoteGoesLive($0) })) {
+                Text("Goes to the screen").tag(true)
+                Text("Goes to Preview").tag(false)
+            }
+            switch session.remoteState {
+            case .ready:
+                let addresses = session.remoteAddresses
+                if let first = addresses.first {
+                    HStack(alignment: .top, spacing: 12) {
+                        if let qr = QRCode.image(for: first) {
+                            Image(nsImage: qr).interpolation(.none).resizable().frame(width: 132, height: 132)
+                                .background(.white).clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Scan with the phone's camera, or open:").font(.caption)
+                            ForEach(addresses, id: \.self) { address in
+                                Text(address.replacingOccurrences(of: "/?k=\(session.settings.remoteCode)", with: ""))
+                                    .font(.caption.monospaced()).textSelection(.enabled)
+                            }
+                            Text("Code \(session.settings.remoteCode)").font(.title3.monospaced().bold())
+                            Button("New code") { session.newRemoteCode() }.controlSize(.small)
+                                .help("Signs out every phone using the old code")
+                        }
+                    }
+                } else {
+                    Text("This Mac isn't on Wi-Fi or Ethernet, so phones can't reach it.")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            case .starting:
+                Text("Starting…").font(.caption).foregroundStyle(.secondary)
+            case .failed(let reason):
+                Text("The remote couldn't start: \(reason)").font(.caption).foregroundStyle(.orange)
+            case .stopped:
+                EmptyView()
+            }
         }
     }
 }

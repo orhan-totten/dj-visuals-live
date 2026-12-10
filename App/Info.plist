@@ -8,6 +8,8 @@
     <string>Listen to the DJ mix to drive the visuals.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Use an audio input to drive the visuals.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Let a phone or iPad on this network pick saved presets, when you turn on the remote.</string>
     <key>NSCameraUsageDescription</key>
     <string>Use a camera as a source for the visuals.</string>
 </dict>
