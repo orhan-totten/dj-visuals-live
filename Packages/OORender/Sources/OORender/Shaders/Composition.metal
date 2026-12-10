@@ -70,7 +70,7 @@ kernel void oo_compose(texture2d<float> aImage [[texture(0)]], texture2d<float> 
 
 kernel void oo_overlay(texture2d<float> background [[texture(0)]], texture2d<float> image [[texture(1)]],
                         texture2d<float, access::write> output [[texture(2)]],
-                        constant float4 &rect [[buffer(0)]], constant float2 &style [[buffer(1)]],
+                        constant float4 &rect [[buffer(0)]], constant float4 &style [[buffer(1)]],
                         uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= output.get_width() || gid.y >= output.get_height()) return;
     float2 uv = xy(gid, output.get_width(), output.get_height());
@@ -79,8 +79,16 @@ kernel void oo_overlay(texture2d<float> background [[texture(0)]], texture2d<flo
     float4 base = background.sample(nearestSampler, uv);
     if (all(p >= 0) && all(p <= 1)) {
         float4 top = image.sample(linearSampler, p);
-        top.a *= style.y;
-        base = over(top, base);
+        if (style.z > 0) {
+            // Premultiplied: scale colour and coverage together, then composite.
+            top *= style.y;
+            float alpha = top.a + base.a * (1 - top.a);
+            float3 rgb = top.rgb + base.rgb * base.a * (1 - top.a);
+            base = float4(alpha > 0 ? rgb / alpha : float3(0), alpha);
+        } else {
+            top.a *= style.y;
+            base = over(top, base);
+        }
     }
     output.write(base, gid);
 }

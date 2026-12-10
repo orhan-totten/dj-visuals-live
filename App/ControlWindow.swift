@@ -150,7 +150,7 @@ private struct LibraryColumn: View {
                 }
                 .padding(.horizontal, 8)
                 if session.media.isEmpty {
-                    Text("Drop photos, logos, GIFs or videos here.\nThey become canvases, emblems and palettes.")
+                    Text("Drop photos, logos, GIFs, videos or fonts here.\nThey become canvases, emblems, palettes and text.")
                         .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
                 }
             }
@@ -357,6 +357,10 @@ private struct AssetTile: View {
     }
 
     private var choices: [(title: String, icon: String, action: () -> Void)] {
+        if asset.record.kind == .font {
+            return [("Add text in this font", "textformat", { session.addText(font: session.fontFace(of: asset)) }),
+                    ("Use on this look's text", "character.cursor.ibeam", { session.useFont(asset) })]
+        }
         if asset.record.kind == .model {
             return [("Use as 3D object", "cube", { session.useModel(asset) }),
                     ("Add as spinning 3D emblem", "rotate.3d", { session.useAsset(asset, asEmblem: true) })]
@@ -615,6 +619,8 @@ private struct Inspector: View {
     @ViewBuilder private var look: some View {
         MediaInLook(session: session)
         Divider()
+        TextInLook(session: session)
+        Divider()
         Text("Palette").font(.headline)
         ForEach(ShowCatalog.palettes) { palette in
             Button { session.editLook { $0.palette = palette.colors } } label: {
@@ -791,6 +797,197 @@ private struct MediaInLook: View {
         }
         .frame(width: 40, height: 28)
         .clipShape(RoundedRectangle(cornerRadius: 3))
+    }
+}
+
+private struct TextInLook: View {
+    let session: ShowSession
+
+    var body: some View {
+        let look = session.working.preview
+        HStack {
+            Text("Text").font(.headline)
+            Spacer()
+            Button { session.addText() } label: { Label("Add text", systemImage: "plus") }
+                .disabled(session.textLayerCount >= TextKeys.maximumLayers)
+                .help("Add a line of text such as the DJ's name, the event or socials")
+        }
+        ForEach(Array(look.overlays.enumerated()), id: \.offset) { index, overlay in
+            if overlay.kind == .text { TextLayerEditor(session: session, overlay: overlay, index: index) }
+        }
+        if session.textLayerCount == 0 {
+            Text("Put the DJ's name, the event, a hashtag or socials on screen. Each layer can hold several lines; ] and [ (or a pad) step through them live.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct TextLayerEditor: View {
+    let session: ShowSession
+    let overlay: Look.Overlay
+    let index: Int
+    @State private var draft = ""
+    @State private var choosingFont = false
+
+    private static let heights: [(String, Float)] = [
+        ("Top", 0.12), ("Upper", 0.3), ("Centre", 0.5), ("Lower", 0.7), ("Bottom", 0.88),
+    ]
+
+    var body: some View {
+        let font = TextKeys.choice(overlay, TextKeys.font) ?? TextStyle.defaultFont
+        let family = TextFonts.family(of: font)
+        let lines = TextKeys.lines(overlay.text)
+        let current = lines.isEmpty ? 0 : Int(overlay.params[TextKeys.line]?.scalar ?? 0) % lines.count
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("Text layer").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button { session.removeOverlay(at: index) } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Remove this text")
+            }
+            TextEditor(text: $draft)
+                .font(.body)
+                .frame(height: 58)
+                .scrollContentBackground(.hidden)
+                .background(RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.25)))
+                .help("One line per row. Fields fill in live: " + TextKeys.fields.map { "\($0.token) \($0.meaning)" }
+                    .joined(separator: ", "))
+                .onAppear { draft = overlay.text ?? "" }
+                .onChange(of: overlay.text) { _, text in if (text ?? "") != draft { draft = text ?? "" } }
+                .task(id: draft) {
+                    // Commit after a short pause so typing does not fill the undo history.
+                    try? await Task.sleep(for: .milliseconds(350))
+                    if !Task.isCancelled, draft != (overlay.text ?? "") { session.setOverlayText(index, to: draft) }
+                }
+            Text("Fields: " + TextKeys.fields.map(\.token).joined(separator: " "))
+                .font(.caption2).foregroundStyle(.secondary)
+            if lines.count > 1 {
+                Picker("Showing", selection: Binding(get: { current }, set: { session.showLine($0, of: index) })) {
+                    ForEach(lines.indices, id: \.self) { Text(lines[$0]).lineLimit(1).tag($0) }
+                }
+                .help("The line on screen now. ] and [ step through them during the show")
+            }
+            LabeledContent("Font") {
+                Button { choosingFont = true } label: {
+                    Text(family).font(.custom(font, size: 15)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .popover(isPresented: $choosingFont, arrowEdge: .leading) {
+                    FontBrowser(selected: font, sample: lines.first ?? "On One", library: session.libraryFonts) {
+                        session.setOverlay(index, TextKeys.font, choice: $0)
+                    }
+                }
+                .help("Every font on this Mac, plus fonts you import into the library")
+            }
+            let faces = TextFonts.faces(in: family)
+            if faces.count > 1 {
+                Picker("Style", selection: Binding(get: { font }, set: { session.setOverlay(index, TextKeys.font, choice: $0) })) {
+                    ForEach(faces, id: \.postScriptName) { Text($0.styleName).tag($0.postScriptName) }
+                }
+            }
+            choice("Motion", TextKeys.motion, TextMotion.allCases.map { ($0.rawValue, $0.label) }, TextMotion.steady.rawValue)
+            choice("Entrance", TextKeys.entrance, TextEntrance.allCases.map { ($0.rawValue, $0.label) },
+                   TextEntrance.fade.rawValue)
+            choice("Colour", TextKeys.colour, TextColouring.allCases.map { ($0.rawValue, $0.label) },
+                   TextColouring.white.rawValue)
+            choice("Layer", TextKeys.placement, TextKeys.Placement.allCases.map { ($0.rawValue, $0.label) },
+                   TextKeys.Placement.clean.rawValue)
+                .help(TextKeys.Placement.allCases.map { "\($0.label): \($0.help)" }.joined(separator: ". "))
+            HStack {
+                Toggle("Outline", isOn: Binding(get: { TextKeys.toggle(overlay, TextKeys.outline) },
+                                                set: { session.setOverlay(index, TextKeys.outline, toggle: $0) }))
+                Toggle("Shadow", isOn: Binding(get: { TextKeys.toggle(overlay, TextKeys.shadow) },
+                                               set: { session.setOverlay(index, TextKeys.shadow, toggle: $0) }))
+            }
+            let y = overlay.params[TextKeys.y]?.scalar ?? 0.5
+            Picker("Position", selection: Binding(
+                get: { Self.heights.firstIndex { abs($0.1 - y) < 0.01 } ?? -1 },
+                set: { choice in
+                    guard Self.heights.indices.contains(choice) else { return }
+                    session.setOverlay(index, TextKeys.x, to: 0.5)
+                    session.setOverlay(index, TextKeys.y, to: Self.heights[choice].1)
+                })) {
+                ForEach(Self.heights.indices, id: \.self) { Text(Self.heights[$0].0).tag($0) }
+                if !Self.heights.contains(where: { abs($0.1 - y) < 0.01 }) { Text("Custom").tag(-1) }
+            }
+            slider("Size", TextKeys.size, TextKeys.defaultSize, 0.04...0.6)
+            slider("Spacing", TextKeys.spacing, 1, 0.6...2.5)
+            slider("Opacity", TextKeys.opacity, 1, 0...1)
+            slider("React", TextKeys.react, TextKeys.defaultReact, 0...1)
+                .help("How much the text swells and jumps with the music")
+            choice("React to", TextKeys.reactTo, TextKeys.Source.allCases.map { ($0.rawValue, $0.label) },
+                   TextKeys.Source.kick.rawValue)
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(.gray.opacity(0.12)))
+    }
+
+    private func choice(_ title: String, _ key: ParamID, _ options: [(String, String)], _ fallback: String) -> some View {
+        Picker(title, selection: Binding(get: { TextKeys.choice(overlay, key) ?? fallback },
+                                         set: { session.setOverlay(index, key, choice: $0) })) {
+            ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
+        }
+    }
+
+    private func slider(_ title: String, _ key: ParamID, _ fallback: Float, _ range: ClosedRange<Float>) -> some View {
+        LabeledContent(title) {
+            Slider(value: Binding(get: { overlay.params[key]?.scalar ?? fallback },
+                                  set: { session.setOverlay(index, key, to: $0) }), in: range)
+        }
+    }
+}
+
+/// Searchable list of every font family, each drawn in its own face with the layer's own words.
+private struct FontBrowser: View {
+    let selected: String
+    let sample: String
+    let library: [String]
+    let onPick: (String) -> Void
+    @State private var search = ""
+    @State private var families: [String] = []
+
+    var body: some View {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        let shown = query.isEmpty ? families : families.filter { $0.localizedCaseInsensitiveContains(query) }
+        let yours = query.isEmpty ? library : library.filter { $0.localizedCaseInsensitiveContains(query) }
+        let selectedFamily = TextFonts.family(of: selected)
+        VStack(spacing: 6) {
+            TextField("Search \(families.count) fonts", text: $search)
+                .textFieldStyle(.roundedBorder)
+            List {
+                if !yours.isEmpty {
+                    Section("Your fonts") {
+                        ForEach(yours, id: \.self) { name in
+                            row(title: TextFonts.family(of: name) + " " + TextFonts.styleName(of: name), font: name,
+                                isSelected: name == selected) { onPick(name) }
+                        }
+                    }
+                }
+                Section("On this Mac") {
+                    ForEach(shown, id: \.self) { family in
+                        row(title: family, font: family, isSelected: family == selectedFamily) {
+                            onPick(TextFonts.defaultFace(in: family) ?? family)
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+        .padding(8)
+        .frame(width: 330, height: 440)
+        .onAppear { if families.isEmpty { families = TextFonts.families() } }
+    }
+
+    private func row(title: String, font: String, isSelected: Bool, pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(sample).font(.custom(font, size: 18)).lineLimit(1)
+                Text(title).font(.caption2).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(isSelected ? Color.accentColor.opacity(0.25) : Color.clear)
     }
 }
 
@@ -1698,7 +1895,7 @@ private struct OnboardingGuide: View {
     }
 
     @ViewBuilder private var media: some View {
-        Text("Add your own photos, logos, GIFs, videos and 3D models. Photos and videos become backgrounds; logos with transparency become emblems you can place and resize in the Look tab; 3D models (USDZ, OBJ, STL…) become a reactive 3D object or a spinning 3D emblem over any scene.")
+        Text("Add your own photos, logos, GIFs, videos and 3D models. Photos and videos become backgrounds; logos with transparency become emblems you can place and resize in the Look tab; 3D models (USDZ, OBJ, STL…) become a reactive 3D object or a spinning 3D emblem over any scene; fonts (TTF, OTF) appear in the font list for text in the Look tab.")
         Button { importing = true } label: { Label("Import media…", systemImage: "plus") }
         Text("\(session.media.count) item\(session.media.count == 1 ? "" : "s") in your library.").foregroundStyle(.secondary)
         Text("Save looks you like with ⌘S, then drag them onto the pads to play them live.")

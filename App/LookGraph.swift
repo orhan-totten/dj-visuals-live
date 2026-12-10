@@ -27,20 +27,27 @@ final class LookGraph {
         set { graph.flashLimitMode = newValue }
     }
 
+    /// `.clean` draws the look without its logos and text.
+    var assignment: RenderAssignment {
+        get { graph.assignment }
+        set { graph.assignment = newValue }
+    }
+
     func resize(to size: CGSize, scale: Float) {
         graph.resize(to: size, scale: scale)
     }
 
-    /// `params` are the look's scene params after modulation.
+    /// `params` are the look's scene params after modulation. `overlays` are its logos and text, drawn
+    /// inside the graph so they pass the flash limiter and can sit inside the effects.
     func encode(_ look: Look, params: [ParamID: ParamValue], context: FrameContext, meshes: [AssetID: ObjectMesh] = [:],
-                into commands: any MTLCommandBuffer, target: any MTLTexture) {
+                overlays: [RenderOverlay] = [], into commands: any MTLCommandBuffer, target: any MTLTexture) {
         guard let a = scene(look.scene.sceneID, cached: &primary) else { return }
         Self.applyModel(look.scene, to: a, meshes: meshes)
         let hasMedia = look.scene.assets[AssetSceneInput.source] != nil
         var sceneLook = look.scene
         sceneLook.params = params
         var render = RenderLook(a: RenderScene(a, look: sceneLook, bypassAutoExposure: hasMedia),
-                                palette: look.palette, effects: Self.effects(from: params))
+                                palette: look.palette, overlays: overlays, effects: Self.effects(from: params))
         if let layerLook = look.layer, let b = scene(layerLook.scene.sceneID, cached: &layer) {
             Self.applyModel(layerLook.scene, to: b, meshes: meshes)
             render.b = RenderScene(b, look: layerLook.scene)

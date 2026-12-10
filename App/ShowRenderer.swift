@@ -58,6 +58,8 @@ final class RenderExchange: Sendable {
     let health = OSAllocatedUnfairLock(initialState: RenderHealth())
     /// Latest learned MIDI CC values (0...1), keyed by OOMod source ID `midi.<channel>.<cc>.<device>`.
     let controllers = OSAllocatedUnfairLock(initialState: [String: Float]())
+    /// Live values for `{field}` tokens in text layers, such as "artist" and "time".
+    let textFields = OSAllocatedUnfairLock(initialState: [String: String]())
     let preview = OutputFrames()
     let program = OutputFrames()
 
@@ -82,11 +84,16 @@ final class ShowRenderer: @unchecked Sendable {
     private let programGraph: LookGraph
     private let previewGraph: LookGraph
     private let isolatedGraph: LookGraph
+    /// Serves Clean outputs: the program look without logos or text, with its own trails.
+    private let cleanGraph: LookGraph
+    private var cleanSize = CGSize.zero
+    private let textLayers: TextLayers?
     // Envelopes and smoothing are per picture, so each one gets its own matrix.
     private let programMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
     private let previewMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
     private let sceneAMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
     private let sceneBMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
+    private let cleanMod = ModulationMatrix(parameters: ShowCatalog.macros + ShowCatalog.fx)
     /// Every onset since the last frame, so short hits are not lost between frames.
     private var frameEvents: [SignalSample<SignalEvent>] = []
     private var mediaClocks: [AssetID: MediaPlaybackClock] = [:]
@@ -95,7 +102,6 @@ final class ShowRenderer: @unchecked Sendable {
     private let basePool: OutputTexturePool
     private let monitorPool: OutputTexturePool
     private let previewPool: OutputTexturePool
-    private let previewOverlayPool: OutputTexturePool
     private let modelEmblems: ModelEmblems
     private let auxiliaryPool: OutputTexturePool
     private var outputPools: [String: OutputTexturePool] = [:]
@@ -127,24 +133,27 @@ final class ShowRenderer: @unchecked Sendable {
               let pipelines = try? RenderPipelines(device: device),
               let programGraph = try? LookGraph(device: device, pipelines: pipelines),
               let previewGraph = try? LookGraph(device: device, pipelines: pipelines),
-              let isolatedGraph = try? LookGraph(device: device, pipelines: pipelines) else { return nil }
+              let isolatedGraph = try? LookGraph(device: device, pipelines: pipelines),
+              let cleanGraph = try? LookGraph(device: device, pipelines: pipelines) else { return nil }
         self.queue = queue
         self.programGraph = programGraph
         self.previewGraph = previewGraph
         self.isolatedGraph = isolatedGraph
+        self.cleanGraph = cleanGraph
+        cleanGraph.assignment = .clean
+        textLayers = TextLayers(device: device)
         self.device = device
         self.blitter = blitter
         self.exchange = exchange
         self.signals = signals
         self.recorder = recorder
-        for graph in [programGraph, previewGraph, isolatedGraph] {
+        for graph in [programGraph, previewGraph, isolatedGraph, cleanGraph] {
             graph.onProblem = { [exchange] problem in exchange.health.withLock { $0.error = problem } }
         }
         basePool = OutputTexturePool(device: device, capacity: 5)
         monitorPool = OutputTexturePool(device: device)
         previewPool = OutputTexturePool(device: device)
         auxiliaryPool = OutputTexturePool(device: device, capacity: 9)
-        previewOverlayPool = OutputTexturePool(device: device, capacity: 6)
         modelEmblems = ModelEmblems(device: device)
         timer = DispatchSource.makeTimerSource(queue: worker)
         targetRate = Self.rate(for: frameRate)
@@ -206,6 +215,7 @@ final class ShowRenderer: @unchecked Sendable {
         let limit = state.policy.limitMode
         programGraph.flashLimitMode = limit
         isolatedGraph.flashLimitMode = limit
+        cleanGraph.flashLimitMode = limit
 
         guard let raw = basePool.acquire(width: Int(internalSize.width), height: Int(internalSize.height), at: now),
               let program = monitorPool.acquire(width: Int(target.width), height: Int(target.height), at: now),
@@ -222,16 +232,24 @@ final class ShowRenderer: @unchecked Sendable {
         let prior = transitionFrame
 
         var leases = [raw, program, preview]
-        encodeLook(state.program, graph: programGraph, mod: programMod, assets: assets, meshes: state.meshes, at: now,
-                   into: raw, commands: buffer, kickBoost: state.cues.kickBoost && panic == 1)
-        encodeLook(state.preview, graph: previewGraph, mod: previewMod, assets: assets, meshes: state.meshes, at: now,
-                   into: preview, commands: buffer)
-        let previewShown = compositeEmblems(state.preview.overlays, over: preview, assets: assets,
-                                            pool: previewOverlayPool, buffer: buffer, at: now, leases: &leases)
+        let fields = exchange.textFields.withLock { $0 }
+        let beat = input.tempo == nil ? now.seconds * 2 : beatPosition(at: now)
+        textLayers?.beginFrame(at: now)
+        let programOverlays = overlays(for: state.program, role: "program", size: internalSize, assets: assets,
+                                       fields: fields, beat: beat, at: now, into: buffer, leases: &leases)
+        let previewOverlays = overlays(for: state.preview, role: "preview", size: CGSize(width: 640, height: 360),
+                                       assets: assets, fields: fields, beat: beat, at: now, into: buffer,
+                                       leases: &leases)
+        textLayers?.endFrame()
+        encodeLook(state.program, graph: programGraph, mod: programMod, assets: assets, meshes: state.meshes,
+                   overlays: programOverlays, at: now, into: raw, commands: buffer,
+                   kickBoost: state.cues.kickBoost && panic == 1)
+        encodeLook(state.preview, graph: previewGraph, mod: previewMod, assets: assets, meshes: state.meshes,
+                   overlays: previewOverlays, at: now, into: preview, commands: buffer)
+        let previewShown = preview
         if state.cues.freeze && freeze == nil { freeze = previousBase }
         if !state.cues.freeze { freeze = nil }
 
-        let beat = input.tempo == nil ? now.seconds * 2 : beatPosition(at: now)
         let tempo = min(300, max(30, input.tempo?.value.bpm ?? 120))
         let subdivision = state.policy == .off ? 4.0 : min(2, floor(150 / tempo))
         let strobe = state.cues.strobe && (beat * max(1, subdivision)).truncatingRemainder(dividingBy: 1) < 0.32
@@ -245,9 +263,7 @@ final class ShowRenderer: @unchecked Sendable {
         if let prior { leases.append(prior) }
         let logoAsset = state.program.overlays.first(where: { $0.kind == .emblem })?.assetID.flatMap { assets[$0] }
         let showLogo = flash && state.cues.logo && logoAsset != nil
-        let picture = showLogo ? main : compositeEmblems(state.program.overlays, over: main, assets: assets,
-                                                         pool: auxiliaryPool, buffer: buffer, at: now, leases: &leases)
-        blitter.encode(showLogo ? logoAsset?.texture : picture.texture, to: program.texture, in: buffer, aspect: .fit,
+        blitter.encode(showLogo ? logoAsset?.texture : main.texture, to: program.texture, in: buffer, aspect: .fit,
                        gain: gain, invert: state.cues.invert && flash,
                        whiteMix: flash && (state.cues.flash || strobe || dropping) ? 0.78 : 0,
                        blend: prior?.texture, blendAmount: transition)
@@ -271,7 +287,16 @@ final class ShowRenderer: @unchecked Sendable {
             case .preview:
                 source = preview
             case .clean:
-                source = main
+                guard let clean = auxiliaryPool.acquire(width: Int(internalSize.width),
+                                                        height: Int(internalSize.height), at: now) else { continue }
+                if cleanSize != internalSize {
+                    cleanGraph.resize(to: internalSize, scale: scale)
+                    cleanSize = internalSize
+                }
+                encodeLook(state.program, graph: cleanGraph, mod: cleanMod, assets: assets, meshes: state.meshes,
+                           at: now, into: clean, commands: buffer)
+                source = clean
+                leases.append(clean)
             case .sceneA, .sceneB:
                 var look = state.program
                 if config.assignment == .sceneB, let layer = look.layer {
@@ -367,24 +392,29 @@ final class ShowRenderer: @unchecked Sendable {
         return assets
     }
 
-    /// Draws each emblem over the frame in order, at its own position, size and opacity.
-    private func compositeEmblems(_ overlays: [Look.Overlay], over base: OutputFrame, assets: [AssetID: OutputFrame],
-                                  pool: OutputTexturePool, buffer: any MTLCommandBuffer, at now: SignalTime,
-                                  leases: inout [OutputFrame]) -> OutputFrame {
-        var current = base
-        for overlay in overlays where overlay.kind == .emblem {
+    /// A look's logos (in look order) then its text layers, as frame-graph overlays for a picture of `size`.
+    private func overlays(for look: Look, role: String, size: CGSize, assets: [AssetID: OutputFrame],
+                          fields: [String: String], beat: Double, at now: SignalTime, into buffer: any MTLCommandBuffer,
+                          leases: inout [OutputFrame]) -> [RenderOverlay] {
+        let aspect = Float(size.width / max(1, size.height))
+        var result: [RenderOverlay] = []
+        for overlay in look.overlays where overlay.kind == .emblem {
             let opacity = overlay.params["opacity"]?.scalar ?? 1
-            guard opacity > 0, let id = overlay.assetID, let logo = assets[id],
-                  let next = pool.acquire(width: base.texture.width, height: base.texture.height, at: now) else { continue }
-            let placement = OverlayPlacement(x: overlay.params["x"]?.scalar ?? 0.5, y: overlay.params["y"]?.scalar ?? 0.5,
-                                             size: overlay.params["size"]?.scalar ?? 1.0 / 3.0)
-            blitter.encode(current.texture, to: next.texture, in: buffer, aspect: .stretch,
-                           blend: logo.texture, blendAmount: opacity, overlay: true, placement: placement)
-            leases.append(next)
+            guard opacity > 0, let id = overlay.assetID, let logo = assets[id] else { continue }
+            // Size is the fraction of the frame the logo may fill; keep the logo's own shape inside it.
+            let fraction = min(1, max(0.02, overlay.params["size"]?.scalar ?? 1.0 / 3.0))
+            let relative = Float(logo.texture.width) / Float(max(1, logo.texture.height)) / aspect
+            result.append(RenderOverlay(
+                texture: logo.texture, placement: .clean,
+                center: SIMD2(overlay.params["x"]?.scalar ?? 0.5, overlay.params["y"]?.scalar ?? 0.5),
+                size: SIMD2(fraction * min(1, relative), fraction * min(1, 1 / relative)), opacity: opacity))
             leases.append(logo)
-            current = next
         }
-        return current
+        if let textLayers {
+            result += textLayers.overlays(for: look, role: role, size: size, fields: fields, signals: input,
+                                          events: frameEvents, beat: beat, at: now, into: buffer, leases: &leases)
+        }
+        return result
     }
 
     /// Tempo arrives at ~30 Hz; carry the beat forward to this frame's time so beat-synced motion is smooth.
@@ -398,7 +428,7 @@ final class ShowRenderer: @unchecked Sendable {
     private var controllerValues: [String: Float] { exchange.controllers.withLock { $0 } }
 
     private func encodeLook(_ look: Look, graph: LookGraph, mod: ModulationMatrix, assets: [AssetID: OutputFrame],
-                            meshes: [AssetID: ObjectMesh] = [:], at time: SignalTime,
+                            meshes: [AssetID: ObjectMesh] = [:], overlays: [RenderOverlay] = [], at time: SignalTime,
                             into frame: OutputFrame, commands: any MTLCommandBuffer, kickBoost: Bool = false) {
         let params = mod.evaluate(base: look.scene.params, slots: look.scene.modSlots.mapValues(ModSourceOption.migrated),
                                   signals: input, controllerValues: controllerValues, events: frameEvents, at: time)
@@ -412,7 +442,8 @@ final class ShowRenderer: @unchecked Sendable {
         let context = FrameContext(signals: sample, params: params, time: time,
                                    beat: beatPosition(at: time), palette: look.palette,
                                    assets: assets.mapValues(\.texture))
-        graph.encode(look, params: params, context: context, meshes: meshes, into: commands, target: frame.texture)
+        graph.encode(look, params: params, context: context, meshes: meshes, overlays: overlays, into: commands,
+                     target: frame.texture)
     }
 
     private func controlledFlash(_ active: Bool, at now: SignalTime, policy: FlashPolicy) -> Bool {

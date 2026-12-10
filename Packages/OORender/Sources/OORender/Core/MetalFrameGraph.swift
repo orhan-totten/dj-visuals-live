@@ -313,7 +313,8 @@ public final class MetalFrameGraph: FrameGraph {
                 encoder.setValue(SIMD4(finiteClamp(center.x, -4...4), finiteClamp(center.y, -4...4),
                                        finiteClamp(size.x, 0.0001...8, fallback: 1),
                                        finiteClamp(size.y, 0.0001...8, fallback: 1)), at: 0)
-                encoder.setValue(SIMD2(finiteClamp(overlay.angle, -100...100), finiteClamp(overlay.opacity, 0...1)), at: 1)
+                encoder.setValue(SIMD4(finiteClamp(overlay.angle, -100...100), finiteClamp(overlay.opacity, 0...1),
+                                       overlay.premultiplied ? 1 : 0, 0), at: 1)
             }
             image = result
         }

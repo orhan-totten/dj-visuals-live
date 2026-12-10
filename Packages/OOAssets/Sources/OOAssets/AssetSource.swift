@@ -35,6 +35,8 @@ struct AssetSource {
             kind = .video
         } else if ModelGeometry.extensions.contains(ext) {
             kind = .model
+        } else if FontFile.extensions.contains(ext) {
+            kind = .font
         } else {
             throw AssetError.unsupportedFormat(ext)
         }
@@ -115,6 +117,13 @@ struct AssetSource {
             return preview
         }
         if kind == .video { return try await VideoSource.open(entry).preview() }
+        if kind == .font {
+            guard !FontFile.faces(at: entry).isEmpty else {
+                throw AssetError.invalidMedia("\(entry.lastPathComponent) is not a font Core Text can read.")
+            }
+            return try AssetPreview(image: FontFile.thumbnail(at: entry), metadata: AssetMetadata(hasAlpha: false),
+                                    analyzeColor: false)
+        }
         if kind == .model {
             let geometry = try ModelGeometry.load(entry)
             return try AssetPreview(image: geometry.thumbnail(), metadata: AssetMetadata(hasAlpha: false))

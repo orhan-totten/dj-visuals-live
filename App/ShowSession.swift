@@ -69,6 +69,8 @@ final class ShowSession: @preconcurrency ControlRouter {
     var liveDeck: DeckID?
     var autoPilotQueued = false
     var trackRules = TrackRules()
+    /// PostScript names of fonts imported into the library, registered for this app.
+    var libraryFonts: [String] = []
     var lockAssets = false
 
     @ObservationIgnored private let assetLibrary: AppAssetLibrary?
@@ -218,6 +220,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         }
         controllerProfiles = (try? ControllerProfile.bundledProfiles()) ?? []
         if let rules = try? TrackRules.load(from: store.root.appending(path: "Rules.json")) { trackRules = rules }
+        registerLibraryFonts()
         applyControllerProfile()
         configureAutoPilot()
         refreshInputs()
@@ -506,6 +509,7 @@ final class ShowSession: @preconcurrency ControlRouter {
         let a = serato?.nowPlaying(on: .a), b = serato?.nowPlaying(on: .b)
         if a != trackA { trackA = a }
         if b != trackB { trackB = b }
+        publishTextFields()
         // Listing Core Audio devices can take tens of milliseconds; keep it off the main thread.
         if let capture = audioCapture as? CoreAudioCapture {
             guard !listingAudio else { return }
@@ -757,7 +761,7 @@ final class ShowSession: @preconcurrency ControlRouter {
     nonisolated static let modelSlot = "model"
 
     /// What the import panels accept: photos, videos, image-sequence folders and 3D models.
-    static let importTypes: [UTType] = [.image, .movie, .folder]
+    static let importTypes: [UTType] = [.image, .movie, .folder, .font]
         + ModelGeometry.extensions.sorted().compactMap { UTType(filenameExtension: $0) }
 
     func useAsset(_ media: StoredAsset, asEmblem: Bool? = nil) {
@@ -824,6 +828,103 @@ final class ShowSession: @preconcurrency ControlRouter {
         }
     }
 
+    // MARK: Text layers
+
+    var textLayerCount: Int { working.preview.overlays.filter { $0.kind == .text }.count }
+
+    /// Adds a text layer to Preview. New layers stack downwards from the centre so they do not overlap.
+    func addText(_ text: String = "ON ONE", font: String? = nil) {
+        guard textLayerCount < TextKeys.maximumLayers else {
+            notice = "A look can hold \(TextKeys.maximumLayers) text layers."
+            return
+        }
+        let y: [Float] = [0.5, 0.78, 0.22, 0.9]
+        editLook { look in
+            let count = look.overlays.filter { $0.kind == .text }.count
+            look.overlays.append(Look.Overlay(kind: .text, text: text, params: [
+                TextKeys.y: .scalar(y[min(count, y.count - 1)]),
+                TextKeys.font: .choice(font ?? TextStyle.defaultFont),
+                TextKeys.motion: .choice(TextMotion.steady.rawValue),
+                TextKeys.entrance: .choice(TextEntrance.spring.rawValue),
+            ]))
+        }
+    }
+
+    func setOverlayText(_ index: Int, to text: String) {
+        editLook { look in
+            guard look.overlays.indices.contains(index) else { return }
+            look.overlays[index].text = text
+            let count = TextKeys.lines(text).count
+            if count > 0, Int(look.overlays[index].params[TextKeys.line]?.scalar ?? 0) >= count {
+                look.overlays[index].params[TextKeys.line] = .scalar(0)
+            }
+        }
+    }
+
+    func setOverlay(_ index: Int, _ parameter: ParamID, choice: String) {
+        editLook { look in
+            guard look.overlays.indices.contains(index) else { return }
+            look.overlays[index].params[parameter] = .choice(choice)
+        }
+    }
+
+    func setOverlay(_ index: Int, _ parameter: ParamID, toggle: Bool) {
+        editLook { look in
+            guard look.overlays.indices.contains(index) else { return }
+            look.overlays[index].params[parameter] = .toggle(toggle)
+        }
+    }
+
+    /// Shows the line at `line` in a text layer now.
+    func showLine(_ line: Int, of index: Int) {
+        setOverlay(index, TextKeys.line, to: Float(line))
+    }
+
+    /// Imported fonts become drawable by this app only; other apps never see them.
+    func registerLibraryFonts() {
+        guard let assetLibrary else { return }
+        var names: [String] = []
+        for asset in media where asset.record.kind == .font {
+            guard let url = try? assetLibrary.managed.mediaURL(for: asset.record) else { continue }
+            names += TextFonts.register(url)
+        }
+        libraryFonts = Array(Set(names)).sorted()
+    }
+
+    /// The first face in an imported font file.
+    func fontFace(of asset: StoredAsset) -> String? {
+        guard asset.record.kind == .font, let url = try? assetLibrary?.managed.mediaURL(for: asset.record) else { return nil }
+        return FontFile.faces(at: url).first
+    }
+
+    /// Puts an imported font on the first text layer in Preview, or adds a layer in it.
+    func useFont(_ asset: StoredAsset) {
+        guard let face = fontFace(of: asset) else { return report("\(asset.record.name) has no font this Mac can draw.") }
+        if let index = working.preview.overlays.firstIndex(where: { $0.kind == .text }) {
+            setOverlay(index, TextKeys.font, choice: face)
+        } else {
+            addText(font: face)
+        }
+    }
+
+    /// Fills `{artist}`, `{time}` and the other text fields the renderer reads.
+    private func publishTextFields() {
+        var fields: [String: String] = [:]
+        let track = liveTrack
+        fields["artist"] = track?.artist ?? ""
+        fields["title"] = track?.title ?? ""
+        fields["track"] = [track?.artist, track?.title].compactMap { $0?.isEmpty == false ? $0 : nil }
+            .joined(separator: " – ")
+        if let bpm = scope.tempo?.value.bpm, bpm > 0, scope.tempo?.value.source != .unavailable {
+            fields["bpm"] = String(Int(bpm.rounded()))
+        } else {
+            fields["bpm"] = ""
+        }
+        fields["time"] = Date.now.formatted(date: .omitted, time: .shortened)
+        let published = fields
+        exchange.textFields.withLock { if $0 != published { $0 = published } }
+    }
+
     /// Takes the photo or video off the canvas; a media-only scene falls back to an audio scene.
     func clearCanvas() {
         editLook { look in
@@ -864,9 +965,13 @@ final class ShowSession: @preconcurrency ControlRouter {
                     guard let assetLibrary else { throw ShowStoreError.invalidMedia }
                     let record = try await assetLibrary.importAsset(at: url)
                     media = assetLibrary.all
-                    if useImmediately, let asset = media.first(where: { $0.id == record.id }),
-                       record.dropDestination != nil || record.kind == .model {
-                        useAsset(asset)
+                    if record.kind == .font { registerLibraryFonts() }
+                    if useImmediately, let asset = media.first(where: { $0.id == record.id }) {
+                        if record.kind == .font {
+                            useFont(asset)
+                        } else if record.dropDestination != nil || record.kind == .model {
+                            useAsset(asset)
+                        }
                     }
                     notice = "Imported \(record.name)"
                 } catch { report("\(url.lastPathComponent) · \(error.localizedDescription)") }
@@ -1041,13 +1146,20 @@ extension ShowSession {
         case .nextCamera:
             notice = "Camera capture becomes available with the media engine."
         case .previousTextLine, .nextTextLine:
-            editLook { look in
-                guard let index = look.overlays.firstIndex(where: { $0.kind == .text }),
-                      let lines = look.overlays[index].text?.split(separator: "\n"), lines.count > 1 else { return }
-                let direction = action == .nextTextLine ? 1 : -1
-                let old = Int(look.overlays[index].params["line"]?.scalar ?? 0)
-                look.overlays[index].params["line"] = .scalar(Float((old + direction + lines.count) % lines.count))
+            // Steps every text layer that has more than one line; with live edit off it steps Program
+            // as well, because changing a caption is a show action, not an edit.
+            let direction = action == .nextTextLine ? 1 : -1
+            func step(_ look: inout Look) {
+                for index in look.overlays.indices where look.overlays[index].kind == .text {
+                    let count = TextKeys.lines(look.overlays[index].text).count
+                    guard count > 1 else { continue }
+                    let old = Int(look.overlays[index].params[TextKeys.line]?.scalar ?? 0)
+                    look.overlays[index].params[TextKeys.line] = .scalar(Float(((old + direction) % count + count) % count))
+                }
             }
+            step(&working.preview)
+            step(&working.program)
+            publishShow()
         case .closeBrowserOrCard:
             if lastEscape.map({ time.seconds - $0.seconds < 0.42 }) == true {
                 lastEscape = nil

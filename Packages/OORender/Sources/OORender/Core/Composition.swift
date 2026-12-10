@@ -38,7 +38,8 @@ public enum OverlayPlacement: Sendable {
     case refracted, skipLens, clean
 }
 
-/// Text rasterizers, 3D emblem renderers and media providers can supply straight-alpha textures.
+/// Text rasterizers, 3D emblem renderers and media providers supply straight-alpha textures,
+/// or premultiplied ones (such as `TextOverlayRenderer` output) with `premultiplied` set.
 public struct RenderOverlay {
     public var texture: any MTLTexture
     public var placement: OverlayPlacement
@@ -46,16 +47,18 @@ public struct RenderOverlay {
     public var size: SIMD2<Float>
     public var angle: Float
     public var opacity: Float
+    public var premultiplied: Bool
 
     public init(texture: any MTLTexture, placement: OverlayPlacement = .clean,
                 center: SIMD2<Float> = SIMD2(repeating: 0.5), size: SIMD2<Float> = SIMD2(repeating: 1),
-                angle: Float = 0, opacity: Float = 1) {
+                angle: Float = 0, opacity: Float = 1, premultiplied: Bool = false) {
         self.texture = texture
         self.placement = placement
         self.center = center
         self.size = size
         self.angle = angle
         self.opacity = opacity
+        self.premultiplied = premultiplied
     }
 }
 

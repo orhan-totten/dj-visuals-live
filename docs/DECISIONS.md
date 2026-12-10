@@ -120,3 +120,17 @@ Addresses come from Pioneer DJ / AlphaTheta's own MIDI message lists: DDJ-REV5 (
 ## 3D models as emblems, and choosing what a library tile does
 - A 3D model can be added as an emblem. Each model emblem is drawn by its own Object scene with a see-through background onto a 768×768 square once per frame (shared by Program and Preview), then laid over the look by the normal emblem compositor, so position, size and opacity work like any logo. It spins at the emblem's own Spin and Tilt, uses the look's palette (resolved exactly as the frame graph does, so an empty palette gets the built-in one) and pulses with the kick.
 - Clicking an asset tile now opens a small menu of what to do with it (canvas or emblem; 3D object or spinning 3D emblem) instead of guessing from transparency. Right-click keeps the same choices plus delete. Importing still applies new media straight away.
+
+## Flash limiter: Standard means Standard (2026-12-10)
+The app mapped every policy except Off to the Strict limiter, so choosing Standard changed nothing. `FlashPolicy.limitMode` now maps Strict, Standard and Off one to one; the shader already implemented both budgets.
+
+## Logos and text are drawn inside the frame graph (2026-12-10)
+Emblems used to be blitted over the finished frame, after the flash limiter, so a logo pulsing on the kick was never limited. Logos and text are now `RenderOverlay`s inside the graph: they pass the limiter, freeze and blackout like the rest of the picture, and text can sit "inside the visuals" (refracted, before mirror/lens) or under trails and colour (skip-lens) as well as on top. A logo keeps its shape: its overlay size is the fraction of the frame it may fill, scaled by its aspect. Clean outputs render the program look through their own graph with `assignment = .clean`, so they keep their own trails instead of sharing the Scene A/B graph. `RenderOverlay` gained `premultiplied` (default false, so existing callers are unchanged).
+
+## Text layers (2026-12-10)
+- A text layer is the existing `Look.Overlay(kind: .text)`: lines in `text` (one per row), the rest in `params` (`.choice` for font, motion, entrance, colour, layer and react source; `.toggle` for outline and shadow; scalars for position, size, spacing, opacity and react). No OOCore change. Up to 4 per look.
+- Each line is drawn once with Core Text into an 8-bit coverage atlas on a background queue, with a box per visible glyph. Per frame, `TextAnimator` (pure, tested) turns the boxes and the music into letter quads and `TextOverlayRenderer` draws them instanced into a premultiplied overlay. The render queue never waits for a raster; the previous line stays up until the new one is ready.
+- Motions (our own): steady, rise, spell (a letter per kick, and at least one every 0.6 s so it never stalls in silence), stack, sweep, ring, wave, jolt. Entrances: cut, fade, spring, slide. Colour: white, palette colour, palette per letter, palette flowing.
+- Fonts: every family Core Text lists on the Mac, plus TTF/OTF/TTC/OTC files imported into the library as `font` assets. Imported fonts are registered for this process only. No fonts are bundled yet; an OFL display set can be added under ThirdParty with its licences.
+- Live fields `{artist}`, `{title}`, `{track}`, `{bpm}`, `{time}` are filled in by the session once a second and read by the renderer; a line containing a field is re-rastered only when its value changes.
+- `]` / `[` step every multi-line text layer in both Preview and Program, because changing a caption mid-show is a show action, not an edit.
