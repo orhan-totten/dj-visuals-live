@@ -170,10 +170,10 @@ public final class CoreAudioCapture: AudioCapture, @unchecked Sendable {
             currentStatus = .waiting(input)
             return
         }
-        let formatChanged = session.map { session in
-            HAL.sampleRate(of: session.device).map { $0 != session.sampleRate } ?? false
-        } ?? false
-        guard attemptedObject != object || formatChanged else { return }
+        // Also rebuild when the Mac's output moves (headphones plugged in, AirPods connecting) or the
+        // audio format changes; otherwise the tap keeps listening to a device that no longer plays anything.
+        let stale = session?.isStale ?? false
+        guard attemptedObject != object || stale else { return }
 
         session = nil
         attemptedObject = object

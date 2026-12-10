@@ -13,6 +13,10 @@ final class HALCaptureSession {
     private var started = false
     private(set) var device = AudioObjectID(kAudioObjectUnknown)
     private(set) var sampleRate = 0.0
+    /// For taps: the Mac's output device and the tap's own rate when the session started. A tap hears
+    /// what plays on the output device of that moment; plugging in headphones moves the sound elsewhere.
+    private var outputDevice: AudioObjectID?
+    private var tapRate = 0.0
 
     /// `global` taps every process's output (excluding this app); otherwise `object` is the one process to tap.
     init(object: AudioObjectID, isTap: Bool, global: Bool = false, buffer: PCMBuffer) throws {
@@ -40,6 +44,8 @@ final class HALCaptureSession {
             var format = AudioStreamBasicDescription()
             try HAL.get(tap, kAudioTapPropertyFormat, into: &format)
             try Self.requireFloatPCM(format)
+            tapRate = format.mSampleRate
+            outputDevice = HAL.defaultOutputDevice()
             sampleRate = HAL.sampleRate(of: device) ?? format.mSampleRate
         } else {
             let authorization = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -67,6 +73,19 @@ final class HALCaptureSession {
         guard let proc else { throw AudioCaptureError.coreAudio(kAudioHardwareUnspecifiedError) }
         try HAL.check(AudioDeviceStart(device, proc), isTap: isTap)
         started = true
+    }
+
+    /// True when this session can no longer hear what it was built for: the device's rate changed, or
+    /// (for a tap) the Mac switched output device, such as headphones or AirPods connecting, or the
+    /// tapped audio changed format. Rebuild the session when this is true.
+    var isStale: Bool {
+        if let rate = HAL.sampleRate(of: device), rate != sampleRate { return true }
+        guard tap != kAudioObjectUnknown else { return false }
+        if let current = HAL.defaultOutputDevice(), current != outputDevice { return true }
+        var format = AudioStreamBasicDescription()
+        if (try? HAL.get(tap, kAudioTapPropertyFormat, into: &format)) != nil,
+           format.mSampleRate > 0, format.mSampleRate != tapRate { return true }
+        return false
     }
 
     deinit {
@@ -163,6 +182,14 @@ enum HAL {
 
     static func streams(of device: AudioObjectID) throws -> [AudioObjectID] {
         try objects(device, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeInput)
+    }
+
+    /// The device macOS plays sound on now, or nil if there is none.
+    static func defaultOutputDevice() -> AudioObjectID? {
+        var device = AudioObjectID(kAudioObjectUnknown)
+        guard (try? get(system, kAudioHardwarePropertyDefaultOutputDevice, into: &device)) != nil,
+              device != kAudioObjectUnknown else { return nil }
+        return device
     }
 
     static func sampleRate(of device: AudioObjectID) -> Double? {

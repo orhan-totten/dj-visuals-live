@@ -134,3 +134,6 @@ Emblems used to be blitted over the finished frame, after the flash limiter, so 
 - Fonts: every family Core Text lists on the Mac, plus TTF/OTF/TTC/OTC files imported into the library as `font` assets. Imported fonts are registered for this process only. No fonts are bundled yet; an OFL display set can be added under ThirdParty with its licences.
 - Live fields `{artist}`, `{title}`, `{track}`, `{bpm}`, `{time}` are filled in by the session once a second and read by the renderer; a line containing a field is re-rastered only when its value changes.
 - `]` / `[` step every multi-line text layer in both Preview and Program, because changing a caption mid-show is a show action, not an edit.
+
+## Audio taps follow the Mac's output device (2026-12-10)
+Plugging in headphones (or AirPods connecting) moves macOS's sound to a new output device, and the tap built at start heard nothing from then on: capture was rebuilt only when the tapped process changed or the aggregate's nominal rate changed. The 0.5 s monitor now also rebuilds a tap session when the default output device changes or the tap's own format rate changes (`HALCaptureSession.isStale`). The aggregate stays tap-only on purpose: adding the output device as a sub-device would open a Bluetooth headset's microphone and drop AirPods into call quality.
