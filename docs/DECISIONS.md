@@ -137,3 +137,10 @@ Emblems used to be blitted over the finished frame, after the flash limiter, so 
 
 ## Audio taps follow the Mac's output device (2026-12-10)
 Plugging in headphones (or AirPods connecting) moves macOS's sound to a new output device, and the tap built at start heard nothing from then on: capture was rebuilt only when the tapped process changed or the aggregate's nominal rate changed. The 0.5 s monitor now also rebuilds a tap session when the default output device changes or the tap's own format rate changes (`HALCaptureSession.isStale`). The aggregate stays tap-only on purpose: adding the output device as a sub-device would open a Bluetooth headset's microphone and drop AirPods into call quality.
+
+## Four mixer channels (2026-12-10)
+- Decks are mixer channels 1–4 (`DeckID.a`…`.d`). Each has a crossfader side: 1 and 3 left, 2 and 4 right by default, changed by a profile's `crossfaderAssign` control (low = left, middle = THRU, high = right; direction unverified on hardware). A THRU channel bypasses the crossfader and drives the look of its natural side.
+- The live channel is the loudest audible one (play × fader × side gain), held while within 0.02 of the loudest. `mixPosition` is right-side gain over left + right; `transitionActive` means two or more channels are audible.
+- A profile with faders on two or more channels runs the deck model even without play controls. Channels with a fader but no play control (CDJs into a club mixer) count as always playing, so the fader decides. Before this, the DJM-900NXS2 profile never produced a live channel.
+- The DJM-900NXS2 profile adds channel 3/4 faders (CC 19/20) and crossfader assign for channels 1–4 (CC 65–68). Source: Pioneer's DJM-900SRT MIDI assignment map, whose channel 1/2 numbers match this profile exactly. Its channel 3/4 EQ and colour numbers are irregular in the extracted table (CH3 HI 14 / MID 15 / LOW 21, CH4 HI 81 / MID 92 / LOW 82), so they are left out until checked on a mixer. The MC7000 and DDJ-1000SRT profiles still map channels 1–2 only.
+- Serato history rows for decks 3 and 4 map to channels C and D. Channels 3 and 4 appear in the deck meters once used.

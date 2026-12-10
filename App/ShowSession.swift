@@ -61,6 +61,9 @@ final class ShowSession: @preconcurrency ControlRouter {
     var detectedSerato = false
     var trackA: SeratoTrack?
     var trackB: SeratoTrack?
+    /// Now playing on channels 3 and 4 (four-channel mixers and controllers).
+    var trackC: SeratoTrack?
+    var trackD: SeratoTrack?
     var lockedParameters: Set<ParamID> = []
     /// Bundled controller profiles (OOSerato) and the one currently driving deck state.
     var controllerProfiles: [ControllerProfile] = []
@@ -252,6 +255,8 @@ final class ShowSession: @preconcurrency ControlRouter {
         publishDeckState()
         trackA = serato?.nowPlaying(on: .a)
         trackB = serato?.nowPlaying(on: .b)
+        trackC = serato?.nowPlaying(on: .c)
+        trackD = serato?.nowPlaying(on: .d)
     }
 
     // MARK: Controller profiles
@@ -382,7 +387,19 @@ final class ShowSession: @preconcurrency ControlRouter {
     }
 
     /// The live deck's track (or deck A's) as Serato reports it.
-    var liveTrack: SeratoTrack? { liveDeck == .b ? trackB ?? trackA : trackA ?? trackB }
+    func track(on deck: DeckID) -> SeratoTrack? {
+        switch deck {
+        case .a: trackA
+        case .b: trackB
+        case .c: trackC
+        case .d: trackD
+        }
+    }
+
+    /// The live channel's track, else whichever channel has one loaded.
+    var liveTrack: SeratoTrack? {
+        liveDeck.flatMap(track(on:)) ?? DeckID.allCases.lazy.compactMap(track(on:)).first
+    }
 
     /// Writes a rule: when this title + artist goes live again, load the selected preset.
     func tagLiveTrackWithCurrentLook() {
@@ -507,8 +524,11 @@ final class ShowSession: @preconcurrency ControlRouter {
 
     func refreshInputs() {
         let a = serato?.nowPlaying(on: .a), b = serato?.nowPlaying(on: .b)
+        let c = serato?.nowPlaying(on: .c), d = serato?.nowPlaying(on: .d)
         if a != trackA { trackA = a }
         if b != trackB { trackB = b }
+        if c != trackC { trackC = c }
+        if d != trackD { trackD = d }
         publishTextFields()
         // Listing Core Audio devices can take tens of milliseconds; keep it off the main thread.
         if let capture = audioCapture as? CoreAudioCapture {

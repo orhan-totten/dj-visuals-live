@@ -124,8 +124,12 @@ public final class DeckSplitScene: VisualScene {
         renderer.source = AssetSceneInput.texture(AssetSceneInput.deckA, in: context)
         renderer.secondary = AssetSceneInput.texture(AssetSceneInput.deckB, in: context)
         let decks = context.signals.decks?.value ?? DeckState()
-        let a = decks.a.isPlaying ? finiteUnit(decks.a.fader) : 0
-        let b = decks.b.isPlaying ? finiteUnit(decks.b.fader) : 0
+        // Each media side follows the loudest playing channel that drives it (1 and 3 left, 2 and 4 right by default).
+        var a: Float = 0, b: Float = 0
+        for deck in DeckID.allCases where decks[deck: deck].isPlaying {
+            let level = finiteUnit(decks[deck: deck].fader)
+            if decks.lookSide(of: deck) == .right { b = max(b, level) } else { a = max(a, level) }
+        }
         renderer.uniforms.deckMix = mode == 1 && a + b > 0 ? b / (a + b) : finiteUnit(decks.mixPosition)
     }
 

@@ -3,6 +3,8 @@ import OOCore
 
 public enum ControllerControl: String, Codable, Sendable {
     case crossfader, play, channelFader, eqLow, eqMid, eqHigh, filter, pad, loadTrack, jogTouch, pitch
+    /// A channel's crossfader assign switch (left / THRU / right).
+    case crossfaderAssign
 
     var isContinuous: Bool {
         switch self {

@@ -57,7 +57,7 @@ public struct SessionFileWriter: Sendable {
             if let bpm = row.track.bpm { record += field(15, integer(UInt32(max(0, bpm.rounded())))) }
             if let comment = row.track.comment { record += field(17, utf16(comment)) }
             record += field(28, integer(UInt32(max(0, row.startedAt.timeIntervalSince1970))))
-            record += field(31, integer(row.track.deck == .a ? 1 : 2))
+            record += field(31, integer(UInt32(row.track.deck.deck.number)))
             if let key = row.track.key { record += field(51, utf16(key)) }
             if row.ejected { record += field(70, integer(1)) }
             data += chunk("oent", chunk("adat", record))

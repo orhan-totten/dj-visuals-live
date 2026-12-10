@@ -14,6 +14,12 @@
     {"address": {"kind": "cc", "channel": 0, "number": 7}, "target": {"control": "eqHigh", "deck": 1}, "behavior": "absolute"},
     {"address": {"kind": "cc", "channel": 0, "number": 8}, "target": {"control": "eqMid", "deck": 1}, "behavior": "absolute"},
     {"address": {"kind": "cc", "channel": 0, "number": 9}, "target": {"control": "eqLow", "deck": 1}, "behavior": "absolute"},
-    {"address": {"kind": "cc", "channel": 0, "number": 10}, "target": {"control": "filter", "deck": 1}, "behavior": "absolute"}
+    {"address": {"kind": "cc", "channel": 0, "number": 10}, "target": {"control": "filter", "deck": 1}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 19}, "target": {"control": "channelFader", "deck": 2}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 20}, "target": {"control": "channelFader", "deck": 3}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 65}, "target": {"control": "crossfaderAssign", "deck": 0}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 66}, "target": {"control": "crossfaderAssign", "deck": 1}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 67}, "target": {"control": "crossfaderAssign", "deck": 2}, "behavior": "absolute"},
+    {"address": {"kind": "cc", "channel": 0, "number": 68}, "target": {"control": "crossfaderAssign", "deck": 3}, "behavior": "absolute"}
   ]
 }

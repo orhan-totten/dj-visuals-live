@@ -191,8 +191,8 @@ struct DeckMix {
                 transition = nil
                 active = true
             }
-            if let deck = decks?.liveDeck {
-                let next: Float = deck == .b ? 1 : 0
+            if let decks, let deck = decks.liveDeck {
+                let next: Float = decks.lookSide(of: deck) == .right ? 1 : 0
                 if next != destination {
                     from = settled
                     destination = next

@@ -31,6 +31,13 @@ public struct SimulatorCue: Codable, Equatable, Sendable {
 
 /// A deck written as "a" or "b" in scenario JSON.
 public enum SimDeck: String, Codable, Sendable, CaseIterable {
-    case a, b
-    public var deck: DeckID { self == .a ? .a : .b }
+    case a, b, c, d
+    public var deck: DeckID {
+        switch self {
+        case .a: .a
+        case .b: .b
+        case .c: .c
+        case .d: .d
+        }
+    }
 }

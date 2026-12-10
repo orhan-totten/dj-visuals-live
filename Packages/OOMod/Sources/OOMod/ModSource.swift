@@ -64,7 +64,7 @@ public enum ModSource: Sendable {
         var sources: [Self] = [.centroid, .energy, .build, .crossfader, .mixPosition]
         sources += Band.allCases.map(Self.band)
         sources += SignalEvent.Kind.allCases.map(Self.event)
-        for deck in [DeckID.a, .b] {
+        for deck in DeckID.allCases {
             sources += DeckControl.allCases.map { .deck(deck, $0) }
         }
         return Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0) })

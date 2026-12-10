@@ -177,7 +177,7 @@ public final class ModulationMatrix: ModEngine {
         case .mixPosition: return Modulation.unit(decks?.mixPosition ?? 0)
         case .deck(let deck, let control):
             guard let decks else { return 0 }
-            let channel = deck == .a ? decks.a : decks.b
+            let channel = decks[deck: deck]
             switch control {
             case .fader: return Modulation.unit(channel.fader)
             case .filter: return Modulation.unit(channel.filter)

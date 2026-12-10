@@ -39,6 +39,9 @@ public struct DeckStateModel: Sendable {
     private var newestEntry: SessionUpdate?
     private var fallbackFired = false
     private var bassKilled: Set<DeckID> = []
+    /// Channels whose controller has a fader but no play button (CDJs into a club mixer):
+    /// they count as playing, so the fader alone says whether they are heard.
+    private var alwaysPlaying: Set<DeckID> = []
 
     public init(curve: CrossfaderCurve = .linear, liveBeats: Double = 8, hasController: Bool = false) {
         self.curve = curve
@@ -50,22 +53,49 @@ public struct DeckStateModel: Sendable {
         state.liveDeck.map { self[$0].filter }
     }
 
+    /// How loud a channel reaches the master: play state × fader × its crossfader side's gain.
+    public func gain(of deck: DeckID) -> Float {
+        let channel = self[deck]
+        guard channel.isPlaying else { return 0 }
+        let sides = curve.gains(at: state.crossfader)
+        switch channel.side {
+        case .left: return channel.fader * sides.a
+        case .thru: return channel.fader
+        case .right: return channel.fader * sides.b
+        }
+    }
+
+    /// Total gain of the channels on each side of the crossfader (channels set to THRU are left out).
     public var gains: (a: Float, b: Float) {
-        let gains = curve.gains(at: state.crossfader)
-        return (state.a.isPlaying ? state.a.fader * gains.a : 0,
-                state.b.isPlaying ? state.b.fader * gains.b : 0)
+        var totals: (a: Float, b: Float) = (0, 0)
+        for deck in DeckID.allCases {
+            switch self[deck].side {
+            case .left: totals.a += gain(of: deck)
+            case .right: totals.b += gain(of: deck)
+            case .thru: break
+            }
+        }
+        return totals
     }
 
     public mutating func setControllerAvailable(_ available: Bool) -> [SeratoEvent] {
-        guard hasController != available else { return [] }
+        setController(transport: available ? [.a, .b] : [], faders: available ? [.a, .b] : [])
+    }
+
+    /// `transport` are channels with a play control, `faders` channels with a channel fader. The deck model
+    /// runs when two or more channels have either; channels with a fader and no play control count as playing.
+    public mutating func setController(transport: Set<DeckID>, faders: Set<DeckID>) -> [SeratoEvent] {
+        let available = transport.union(faders).count >= 2
+        let playing = available ? faders.subtracting(transport) : []
+        guard hasController != available || alwaysPlaying != playing else { return [] }
         hasController = available
         liveSince = nil
+        alwaysPlaying = playing
         if !available {
-            state.a = DeckState.Channel()
-            state.b = DeckState.Channel()
-            state.crossfader = 0.5
+            state = DeckState()
             bassKilled.removeAll()
         }
+        for deck in DeckID.allCases where playing.contains(deck) { self[deck].isPlaying = true }
         return refresh()
     }
 
@@ -82,7 +112,12 @@ public struct DeckStateModel: Sendable {
         var channel = self[deck]
         switch input.target.control {
         case .crossfader: break
-        case .play: channel.isPlaying = input.toggles ? !channel.isPlaying : value > 0
+        case .play:
+            guard !alwaysPlaying.contains(deck) else { break }
+            channel.isPlaying = input.toggles ? !channel.isPlaying : value > 0
+        case .crossfaderAssign:
+            // Three-way switch: low is the left side, the middle THRU, high the right side.
+            channel.side = value < 0.33 ? .left : value > 0.67 ? .right : .thru
         case .channelFader: channel.fader = value
         case .eqLow:
             channel.eqLow = value
@@ -90,8 +125,7 @@ public struct DeckStateModel: Sendable {
             let killed = wasKilled ? value < 0.15 : value <= 0.10
             if killed != wasKilled {
                 if killed { bassKilled.insert(deck) } else { bassKilled.remove(deck) }
-                let gain = deck == .a ? gains.a : gains.b
-                if gain > 0.01 { events.append(.eqKill(deck: deck, killed: killed)) }
+                if gain(of: deck) > 0.01 { events.append(.eqKill(deck: deck, killed: killed)) }
             }
         case .eqMid: channel.eqMid = value
         case .eqHigh: channel.eqHigh = value
@@ -163,28 +197,30 @@ public struct DeckStateModel: Sendable {
     private mutating func refresh() -> [SeratoEvent] {
         var events: [SeratoEvent] = []
         let previous = state.liveDeck
-        let gains = gains
-        let audibleA = gains.a > 0.01
-        let audibleB = gains.b > 0.01
-        state.transitionActive = hasController && audibleA && audibleB
-        switch (audibleA, audibleB) {
-        case (true, true): state.mixPosition = gains.b / (gains.a + gains.b)
-        case (true, false): state.mixPosition = 0
-        case (false, true): state.mixPosition = 1
-        case (false, false): state.mixPosition = state.crossfader
+        let levels = DeckID.allCases.map { (deck: $0, gain: gain(of: $0)) }
+        let audible = levels.filter { $0.gain > 0.01 }
+        state.transitionActive = hasController && audible.count >= 2
+        let sides = gains
+        if sides.a + sides.b > 0.01 {
+            state.mixPosition = sides.b / (sides.a + sides.b)
+        } else if let only = audible.first {
+            // Only channels set to THRU are heard: follow the side of the look they drive.
+            state.mixPosition = state.lookSide(of: only.deck) == .right ? 1 : 0
+        } else {
+            state.mixPosition = state.crossfader
         }
 
         if hasController {
-            switch (audibleA, audibleB) {
-            case (false, false): state.liveDeck = nil
-            case (true, false): state.liveDeck = .a
-            case (false, true): state.liveDeck = .b
-            case (true, true):
-                if abs(gains.a - gains.b) <= 0.02, let previous {
+            let loudest = audible.max { $0.gain < $1.gain }
+            if let loudest {
+                // Hold the current live channel while it is within a hair of the loudest.
+                if let previous, previous != loudest.deck, loudest.gain - gain(of: previous) <= 0.02 {
                     state.liveDeck = previous
                 } else {
-                    state.liveDeck = gains.a >= gains.b ? .a : .b
+                    state.liveDeck = loudest.deck
                 }
+            } else {
+                state.liveDeck = nil
             }
         } else {
             state.liveDeck = newestEntry?.entry.track.deck
@@ -232,10 +268,8 @@ public struct DeckStateModel: Sendable {
     }
 
     private subscript(_ deck: DeckID) -> DeckState.Channel {
-        get { deck == .a ? state.a : state.b }
-        set {
-            if deck == .a { state.a = newValue } else { state.b = newValue }
-        }
+        get { state[deck: deck] }
+        set { state[deck: deck] = newValue }
     }
 }
 

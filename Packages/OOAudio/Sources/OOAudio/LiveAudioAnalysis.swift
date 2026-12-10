@@ -302,13 +302,14 @@ private final class FeatureAnalyzer {
         defer { lastDecks = sample }
         guard let previous = lastDecks?.value, let deck = sample.value.liveDeck,
               lastBassRelease.map({ time.seconds - $0.seconds >= 0.5 }) ?? true else { return false }
-        let current = deck == .a ? sample.value.a : sample.value.b
-        let prior = deck == .a ? previous.a : previous.b
-        let oldLive = deck == .a ? previous.b : previous.a
-        let newOldLive = deck == .a ? sample.value.b : sample.value.a
+        let current = sample.value[deck: deck]
+        let prior = previous[deck: deck]
         let released = prior.eqLow < 0.15 && current.eqLow > 0.25
-        let swapped = previous.liveDeck != nil && previous.liveDeck != deck &&
-            (oldLive.eqLow < 0.15 || newOldLive.eqLow < 0.15) && current.eqLow > 0.25
+        // A bass swap: the live channel changed while the outgoing one had its bass cut.
+        var swapped = false
+        if let old = previous.liveDeck, old != deck {
+            swapped = (previous[deck: old].eqLow < 0.15 || sample.value[deck: old].eqLow < 0.15) && current.eqLow > 0.25
+        }
         guard current.isPlaying, released || swapped else { return false }
         lastBassRelease = time
         return true

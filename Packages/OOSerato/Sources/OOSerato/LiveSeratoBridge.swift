@@ -52,8 +52,10 @@ public final class LiveSeratoBridge: @preconcurrency SeratoBridge {
 
     public func setControllerProfile(_ profile: ControllerProfile?) {
         mapper = profile.map(ControllerMapper.init)
-        let transportDecks = Set(profile?.bindings.filter { $0.target.control == .play }.compactMap(\.target.deck) ?? [])
-        publish(model.setControllerAvailable(transportDecks == [.a, .b]), at: .now)
+        func decks(_ control: ControllerControl) -> Set<DeckID> {
+            Set(profile?.bindings.filter { $0.target.control == control }.compactMap(\.target.deck) ?? [])
+        }
+        publish(model.setController(transport: decks(.play), faders: decks(.channelFader)), at: .now)
     }
 
     public func consumeControllerMessage(_ bytes: [UInt8], at time: SignalTime) {

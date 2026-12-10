@@ -78,8 +78,20 @@ public struct TempoState: Equatable, Sendable, BitwiseCopyable {
     public init() {}
 }
 
-public enum DeckID: UInt8, Codable, Sendable, BitwiseCopyable {
-    case a, b
+/// Mixer channels 1–4. Decks C and D were added after v1; channel 1 is `a`.
+public enum DeckID: UInt8, Codable, CaseIterable, Sendable, BitwiseCopyable {
+    case a, b, c, d
+
+    /// The mixer channel number, 1–4.
+    public var number: Int { Int(rawValue) + 1 }
+    public var letter: String { ["A", "B", "C", "D"][Int(rawValue)] }
+    /// Where the channel sits on the crossfader until the mixer says otherwise: 1 and 3 left, 2 and 4 right.
+    public var defaultSide: CrossfaderSide { rawValue % 2 == 0 ? .left : .right }
+}
+
+/// A channel's crossfader assign switch. `thru` bypasses the crossfader.
+public enum CrossfaderSide: UInt8, Codable, CaseIterable, Sendable, BitwiseCopyable {
+    case left, thru, right
 }
 
 public struct DeckState: Equatable, Sendable, BitwiseCopyable {
@@ -92,18 +104,50 @@ public struct DeckState: Equatable, Sendable, BitwiseCopyable {
         public var filter: Float = 0.5
         public var isJogTouched = false
         public var pitch: Float = 0
+        public var side: CrossfaderSide = .left
 
         public init() {}
     }
 
     public var a = Channel()
     public var b = Channel()
+    public var c = Channel()
+    public var d = Channel()
     public var liveDeck: DeckID?
     public var crossfader: Float = 0.5
+    /// 0 when only left-side channels are audible, 1 when only right-side ones are.
     public var mixPosition: Float = 0.5
+    /// Two or more channels audible.
     public var transitionActive = false
 
-    public init() {}
+    public init() {
+        for deck in DeckID.allCases { self[deck: deck].side = deck.defaultSide }
+    }
+
+    public subscript(deck deck: DeckID) -> Channel {
+        get {
+            switch deck {
+            case .a: a
+            case .b: b
+            case .c: c
+            case .d: d
+            }
+        }
+        set {
+            switch deck {
+            case .a: a = newValue
+            case .b: b = newValue
+            case .c: c = newValue
+            case .d: d = newValue
+            }
+        }
+    }
+
+    /// The A/B look a channel drives: its crossfader side, or its natural side when it bypasses the crossfader.
+    public func lookSide(of deck: DeckID) -> CrossfaderSide {
+        let side = self[deck: deck].side
+        return side == .thru ? deck.defaultSide : side
+    }
 }
 
 public struct SignalEvent: Equatable, Sendable, BitwiseCopyable {

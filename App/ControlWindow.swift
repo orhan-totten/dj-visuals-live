@@ -1356,7 +1356,9 @@ private struct StatusBar: View {
             }
             deck("A", session.trackA)
             deck("B", session.trackB)
-            if let live = session.liveDeck { Text("LIVE \(live == .a ? "A" : "B")").foregroundStyle(.green) }
+            if session.trackC != nil { deck("C", session.trackC) }
+            if session.trackD != nil { deck("D", session.trackD) }
+            if let live = session.liveDeck { Text("LIVE \(live.letter)").foregroundStyle(.green) }
             if session.settings.autoPilot.mode != .off {
                 Label(session.autoPilotQueued ? "AUTO · next downbeat" : "AUTO", systemImage: "arrow.triangle.2.circlepath")
                     .foregroundStyle(.cyan)
@@ -1554,8 +1556,11 @@ private struct DeckMeters: View {
     let live: DeckID?
 
     var body: some View {
+        // Channels 3 and 4 appear once they are used, so a two-deck setup looks as before.
+        let left = DeckID.allCases.filter { decks.lookSide(of: $0) == .left && shown($0) }
+        let right = DeckID.allCases.filter { decks.lookSide(of: $0) == .right && shown($0) }
         HStack(alignment: .bottom, spacing: 10) {
-            channel("A", decks.a, live == .a)
+            ForEach(left, id: \.self) { channel($0.letter, decks[deck: $0], live == $0, thru: decks[deck: $0].side == .thru) }
             VStack(spacing: 2) {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
@@ -1568,12 +1573,16 @@ private struct DeckMeters: View {
                 .frame(height: 14)
                 Text("X-fade").font(.system(size: 8))
             }
-            channel("B", decks.b, live == .b)
+            ForEach(right, id: \.self) { channel($0.letter, decks[deck: $0], live == $0, thru: decks[deck: $0].side == .thru) }
         }
         .frame(height: 64)
     }
 
-    private func channel(_ name: String, _ deck: DeckState.Channel, _ isLive: Bool) -> some View {
+    private func shown(_ deck: DeckID) -> Bool {
+        deck == .a || deck == .b || decks[deck: deck].fader > 0.01 || decks[deck: deck].side != deck.defaultSide
+    }
+
+    private func channel(_ name: String, _ deck: DeckState.Channel, _ isLive: Bool, thru: Bool = false) -> some View {
         VStack(spacing: 2) {
             GeometryReader { proxy in
                 VStack { Spacer(minLength: 0)
@@ -1582,7 +1591,8 @@ private struct DeckMeters: View {
                 }
             }
             .frame(width: 14)
-            Text(name).font(.caption2.bold()).foregroundStyle(isLive ? .green : .secondary)
+            Text(thru ? name + "·T" : name).font(.caption2.bold()).foregroundStyle(isLive ? .green : .secondary)
+                .help(thru ? "Channel \(name) bypasses the crossfader (THRU)" : "Channel \(name)")
         }
     }
 }

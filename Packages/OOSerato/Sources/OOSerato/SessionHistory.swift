@@ -96,6 +96,8 @@ public struct SessionHistoryReader: SeratoSessionReader, Sendable {
         switch integer(31) {
         case 1: deck = .a
         case 2: deck = .b
+        case 3: deck = .c
+        case 4: deck = .d
         default: deck = nil
         }
         let bpm = (integer(15).map(Double.init) ?? string(15).flatMap(Double.init))

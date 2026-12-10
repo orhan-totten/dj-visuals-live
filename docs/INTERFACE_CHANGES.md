@@ -11,3 +11,8 @@ Record subsequent public API changes here with the affected workstreams and the 
 - `AudioFeatures` adds raw RMS/peak dBFS and the current AGC gain. Existing scalar fields and default initialization remain available.
 - `AudioSpectrum` and the opt-in `SignalBus.latestSpectrum(previous:)` publish 32 logarithmic meter bins and 512 linear waterfall bins. Ordinary snapshots continue to read only scalar signals.
 - `SignalBus.latestEvent(_:previous:)` reads the latest event of one kind for consumers that track concurrent onsets and structural events. The existing latest-overall event and publish return value retain their semantics. `latestTempo(previous:)` and `latestDecks(previous:)` expose the existing channels individually.
+
+## Four mixer channels (2026-12-10)
+- `DeckID` gains `c` and `d` (channels 3 and 4), plus `number`, `letter`, `defaultSide` and `CaseIterable`. Raw values of `a`/`b` are unchanged, so stored profiles, rules and mod-slot IDs (`deck.a.fader`) still decode. Exhaustive `switch`es over `DeckID` need the new cases.
+- New `CrossfaderSide` (`left`, `thru`, `right`). `DeckState.Channel.side` defaults to the deck's natural side (1 and 3 left, 2 and 4 right).
+- `DeckState` gains channels `c` and `d`, `subscript(deck:)` and `lookSide(of:)`. `mixPosition` and `transitionActive` now consider all four channels by crossfader side.

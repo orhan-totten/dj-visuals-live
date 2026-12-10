@@ -58,7 +58,7 @@ public struct TrackRule: Codable, Equatable, Identifiable, Sendable {
         case .comment: return track.comment
         case .grouping: return track.grouping
         case .file: return track.file?.path
-        case .deck: return track.deck.map { $0 == .a ? "A" : "B" }
+        case .deck: return track.deck?.letter
         case .startedAt: return track.startedAt?.ISO8601Format()
         case .crate: return crate
         case .playlist: return playlist
