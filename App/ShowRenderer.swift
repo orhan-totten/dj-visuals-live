@@ -203,7 +203,7 @@ final class ShowRenderer: @unchecked Sendable {
             previewGraph.resize(to: CGSize(width: 640, height: 360), scale: 1)
             graphSize = internalSize
         }
-        let limit: FlashLimitMode = state.policy == .off ? .off : .strict
+        let limit = state.policy.limitMode
         programGraph.flashLimitMode = limit
         isolatedGraph.flashLimitMode = limit
 

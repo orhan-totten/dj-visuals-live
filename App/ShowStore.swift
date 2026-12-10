@@ -4,6 +4,7 @@ import OOAssets
 import OOControl
 import OOCore
 import OOOutput
+import OORender
 
 enum FlashPolicy: String, Codable, CaseIterable, Sendable {
     case strict, standard, off
@@ -13,6 +14,15 @@ enum FlashPolicy: String, Codable, CaseIterable, Sendable {
         case .strict: "Strict"
         case .standard: "Standard"
         case .off: "Off (I accept responsibility)"
+        }
+    }
+
+    /// The frame graph's limiter setting for this policy.
+    var limitMode: FlashLimitMode {
+        switch self {
+        case .strict: .strict
+        case .standard: .standard
+        case .off: .off
         }
     }
 }
