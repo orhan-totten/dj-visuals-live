@@ -60,7 +60,7 @@ public final class LiveSeratoBridge: @preconcurrency SeratoBridge {
 
     public func consumeControllerMessage(_ bytes: [UInt8], at time: SignalTime) {
         guard let message = ControllerMIDIMessage(bytes), let input = mapper?.consume(message) else { return }
-        publish(model.consume(input), at: time)
+        publish(model.consume(input, at: time), at: time)
     }
 
     public func advance(toBeat beat: Double, at time: SignalTime) {

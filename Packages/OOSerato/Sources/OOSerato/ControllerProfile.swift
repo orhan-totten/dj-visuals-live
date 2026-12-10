@@ -5,6 +5,10 @@ public enum ControllerControl: String, Codable, Sendable {
     case crossfader, play, channelFader, eqLow, eqMid, eqHigh, filter, pad, loadTrack, jogTouch, pitch
     /// A channel's crossfader assign switch (left / THRU / right).
     case crossfaderAssign
+    /// Jog wheel rotation, sent as relative ticks.
+    case jog
+
+    var isRelative: Bool { self == .jog }
 
     var isContinuous: Bool {
         switch self {
@@ -80,7 +84,9 @@ public struct ControllerMIDIMessage: Equatable, Sendable {
 }
 
 public struct ControllerBinding: Codable, Equatable, Sendable {
-    public enum Behavior: String, Codable, Sendable { case absolute, momentary, toggle }
+    /// `relative`: ticks centred on 64 (65 = one forward, 63 = one back), as Pioneer sends.
+    /// `twosComplement`: 1 = one forward, 127 = one back, as Numark, Denon and Rane send.
+    public enum Behavior: String, Codable, Sendable { case absolute, momentary, toggle, relative, twosComplement }
 
     public let address: ControllerMIDIMessage.Address
     public let target: ControllerTarget
@@ -102,7 +108,10 @@ public struct ControllerBinding: Codable, Equatable, Sendable {
     var upperLimit: UInt16 { address.kind == .pitchBend ? 16_383 : 127 }
 
     fileprivate var isValid: Bool {
-        address.isValid && target.isValid && (target.control.isContinuous == (behavior == .absolute))
+        address.isValid && target.isValid
+            && (target.control.isRelative
+                ? (behavior == .relative || behavior == .twosComplement) && address.kind == .cc
+                : target.control.isContinuous == (behavior == .absolute))
             && (min ?? 0) < (max ?? upperLimit) && (max ?? upperLimit) <= upperLimit
     }
 
@@ -152,7 +161,9 @@ public struct ControllerProfile: Codable, Equatable, Sendable {
     private func validate() throws {
         guard schema == 1, !id.isEmpty, !name.isEmpty, bindings.allSatisfy(\.isValid),
               Set(bindings.map(\.address)).count == bindings.count,
-              Set(bindings.map(\.target)).count == bindings.count else { throw ProfileError.invalidProfile }
+              // A jog may have two sources (the platter top and its outer ring); other controls have one.
+              Set(bindings.filter { !$0.target.control.isRelative }.map(\.target)).count
+                  == bindings.filter { !$0.target.control.isRelative }.count else { throw ProfileError.invalidProfile }
     }
 }
 
@@ -160,11 +171,14 @@ public struct ControllerInput: Equatable, Sendable {
     public let target: ControllerTarget
     public let value: Float
     public let toggles: Bool
+    /// Relative controls (the jog): ticks moved, positive forwards.
+    public let delta: Float
 
-    public init(_ target: ControllerTarget, value: Float, toggles: Bool = false) {
+    public init(_ target: ControllerTarget, value: Float, toggles: Bool = false, delta: Float = 0) {
         self.target = target
         self.value = value
         self.toggles = toggles
+        self.delta = delta
     }
 }
 
@@ -178,6 +192,12 @@ public struct ControllerMapper: Sendable {
 
     public mutating func consume(_ message: ControllerMIDIMessage) -> ControllerInput? {
         guard let binding = bindings[message.address] else { return nil }
+        if binding.behavior == .relative || binding.behavior == .twosComplement {
+            let raw = Int(message.value)
+            let ticks = binding.behavior == .relative ? raw - 64 : (raw < 64 ? raw : raw - 128)
+            guard ticks != 0 else { return nil }
+            return ControllerInput(binding.target, value: 0, delta: Float(binding.inverted == true ? -ticks : ticks))
+        }
         if binding.behavior == .absolute {
             return ControllerInput(binding.target, value: binding.normalized(message.value))
         }

@@ -99,8 +99,22 @@ public struct DeckStateModel: Sendable {
         return refresh()
     }
 
-    public mutating func consume(_ input: ControllerInput) -> [SeratoEvent] {
-        guard input.value.isFinite else { return [] }
+    /// Jog ticks a second that count as full speed (a hard spin or a fast scratch).
+    public static let jogFullScale: Float = 400
+
+    public mutating func consume(_ input: ControllerInput, at time: SignalTime = .now) -> [SeratoEvent] {
+        guard input.value.isFinite, input.delta.isFinite else { return [] }
+        if input.target.control == .jog, let deck = input.target.deck {
+            // Ticks per second from the gap since the last message, smoothed while the wheel keeps moving.
+            var channel = self[deck]
+            let gap = time.seconds - channel.jogTime
+            let rate = input.delta / Float(min(0.1, max(0.004, gap))) / Self.jogFullScale
+            let speed = min(1, max(-1, rate))
+            channel.jog = gap > 0.2 ? speed : channel.jog * 0.5 + speed * 0.5
+            channel.jogTime = time.seconds
+            self[deck] = channel
+            return []
+        }
         let value = unit(input.value)
         if input.target.control == .crossfader {
             state.crossfader = value
@@ -115,6 +129,7 @@ public struct DeckStateModel: Sendable {
         case .play:
             guard !alwaysPlaying.contains(deck) else { break }
             channel.isPlaying = input.toggles ? !channel.isPlaying : value > 0
+        case .jog: break
         case .crossfaderAssign:
             // Three-way switch: low is the left side, the middle THRU, high the right side.
             channel.side = value < 0.33 ? .left : value > 0.67 ? .right : .thru

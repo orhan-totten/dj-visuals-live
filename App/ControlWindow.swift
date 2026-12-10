@@ -1811,6 +1811,12 @@ private struct DeckMeters: View {
                 }
             }
             .frame(width: 14)
+            // The jog wheel turning (arrow shows the direction), so a controller's jog mapping can be checked.
+            let jog = deck.jogSpeed(at: SignalTime.now.seconds)
+            Image(systemName: jog >= 0 ? "arrow.clockwise" : "arrow.counterclockwise")
+                .font(.system(size: 8))
+                .foregroundStyle(.cyan)
+                .opacity(abs(jog) > 0.03 ? 1 : 0)
             Text(thru ? name + "·T" : name).font(.caption2.bold()).foregroundStyle(isLive ? .green : .secondary)
                 .help(thru ? "Channel \(name) bypasses the crossfader (THRU)" : "Channel \(name)")
         }

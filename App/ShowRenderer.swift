@@ -545,6 +545,7 @@ struct ModSourceOption: Identifiable, Hashable {
         Self(id: "deck.a.fader", label: "Deck A fader"), Self(id: "deck.b.fader", label: "Deck B fader"),
         Self(id: "deck.a.filter", label: "Deck A filter"), Self(id: "deck.b.filter", label: "Deck B filter"),
         Self(id: "deck.a.eqLow", label: "Deck A low EQ"), Self(id: "deck.b.eqLow", label: "Deck B low EQ"),
+        Self(id: "deck.a.jog", label: "Deck A jog spin"), Self(id: "deck.b.jog", label: "Deck B jog spin"),
         Self(id: "deck.c.fader", label: "Deck C fader"), Self(id: "deck.d.fader", label: "Deck D fader"),
         Self(id: "deck.c.filter", label: "Deck C filter"), Self(id: "deck.d.filter", label: "Deck D filter"),
         Self(id: "deck.c.eqLow", label: "Deck C low EQ"), Self(id: "deck.d.eqLow", label: "Deck D low EQ"),

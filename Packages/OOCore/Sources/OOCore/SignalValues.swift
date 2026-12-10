@@ -105,8 +105,19 @@ public struct DeckState: Equatable, Sendable, BitwiseCopyable {
         public var isJogTouched = false
         public var pitch: Float = 0
         public var side: CrossfaderSide = .left
+        /// Jog wheel speed when it last moved: -1 (fast backwards) … 1 (fast forwards).
+        public var jog: Float = 0
+        /// When the jog wheel last moved, in `SignalTime` seconds.
+        public var jogTime: Double = 0
 
         public init() {}
+
+        /// The jog speed now: it fades to zero within a fifth of a second once the wheel stops sending.
+        public func jogSpeed(at seconds: Double) -> Float {
+            let age = seconds - jogTime
+            guard age >= 0, age < 0.2 else { return 0 }
+            return jog * Float(1 - age / 0.2)
+        }
     }
 
     public var a = Channel()

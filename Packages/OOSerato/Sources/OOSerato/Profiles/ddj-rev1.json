@@ -38,6 +38,10 @@
     {"address": {"kind": "note", "channel": 9, "number": 4}, "target": {"control": "pad", "deck": 1, "pad": 5}, "behavior": "momentary"},
     {"address": {"kind": "note", "channel": 9, "number": 5}, "target": {"control": "pad", "deck": 1, "pad": 6}, "behavior": "momentary"},
     {"address": {"kind": "note", "channel": 9, "number": 6}, "target": {"control": "pad", "deck": 1, "pad": 7}, "behavior": "momentary"},
-    {"address": {"kind": "note", "channel": 9, "number": 7}, "target": {"control": "pad", "deck": 1, "pad": 8}, "behavior": "momentary"}
+    {"address": {"kind": "note", "channel": 9, "number": 7}, "target": {"control": "pad", "deck": 1, "pad": 8}, "behavior": "momentary"},
+    {"address": {"kind": "cc", "channel": 0, "number": 34}, "target": {"control": "jog", "deck": 0}, "behavior": "relative"},
+    {"address": {"kind": "cc", "channel": 0, "number": 33}, "target": {"control": "jog", "deck": 0}, "behavior": "relative"},
+    {"address": {"kind": "cc", "channel": 1, "number": 34}, "target": {"control": "jog", "deck": 1}, "behavior": "relative"},
+    {"address": {"kind": "cc", "channel": 1, "number": 33}, "target": {"control": "jog", "deck": 1}, "behavior": "relative"}
   ]
 }

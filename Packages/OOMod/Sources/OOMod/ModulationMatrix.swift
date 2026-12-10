@@ -111,7 +111,7 @@ public final class ModulationMatrix: ModEngine {
                 var state = old.flatMap { $0.config == config ? $0 : nil } ?? SlotState(config: config)
                 let source = state.source
                 let input = sourceValue(source, base: base, signals: signals, controllerValues: controllerValues,
-                                        hits: hits, beat: beat, elapsed: elapsed)
+                                        hits: hits, beat: beat, elapsed: elapsed, now: now)
                 let isEvent: Bool
                 if case .event = source { isEvent = true } else { isEvent = false }
                 let attack = Self.duration(config.attackMS)
@@ -153,7 +153,7 @@ public final class ModulationMatrix: ModEngine {
 
     private func sourceValue(_ source: ModSource?, base: [ParamID: ParamValue], signals: SignalSnapshot,
                              controllerValues: [String: Float], hits: [SignalEvent.Kind: Float],
-                             beat: Double?, elapsed: Double) -> Float {
+                             beat: Double?, elapsed: Double, now: Double) -> Float {
         let audio = signals.audio?.value ?? AudioFeatures()
         let decks = signals.decks?.value
         switch source {
@@ -186,6 +186,7 @@ public final class ModulationMatrix: ModEngine {
             case .eqHigh: return Modulation.unit(channel.eqHigh)
             case .play: return channel.isPlaying ? 1 : 0
             case .jogTouch: return channel.isJogTouched ? 1 : 0
+            case .jog: return Modulation.unit(abs(channel.jogSpeed(at: now)))
             }
         case .midiCC, .gameAxis:
             return Modulation.unit(source.flatMap { controllerValues[$0.id] } ?? 0)

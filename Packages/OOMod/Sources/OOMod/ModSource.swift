@@ -8,6 +8,8 @@ public enum ModSource: Sendable {
 
     public enum DeckControl: String, CaseIterable, Sendable {
         case fader, filter, eqLow, eqMid, eqHigh, play, jogTouch
+        /// How fast the jog wheel is turning, either way (0 still … 1 a hard spin or scratch).
+        case jog
     }
 
     case band(Band)

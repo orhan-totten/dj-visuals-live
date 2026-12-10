@@ -438,6 +438,30 @@
         "pad": 8
       },
       "behavior": "momentary"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 0,
+        "number": 6
+      },
+      "target": {
+        "control": "jog",
+        "deck": 0
+      },
+      "behavior": "twosComplement"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 1,
+        "number": 6
+      },
+      "target": {
+        "control": "jog",
+        "deck": 1
+      },
+      "behavior": "twosComplement"
     }
   ]
 }
