@@ -1248,6 +1248,12 @@ extension ShowSession {
 
     func binding(for target: MIDITarget) -> MIDIBinding? { bindings.first { $0.target == target } }
 
+    func setCentred(_ centred: Bool, for target: MIDITarget) {
+        guard let index = bindings.firstIndex(where: { $0.target == target }) else { return }
+        bindings[index].centred = centred
+        save(bindings, to: "MIDI/Default.json")
+    }
+
     func setTakeover(_ takeover: MIDIBinding.Takeover, for target: MIDITarget) {
         guard let index = bindings.firstIndex(where: { $0.target == target }) else { return }
         bindings[index].takeover = takeover
@@ -1285,7 +1291,10 @@ extension ShowSession {
             }
             if valid {
                 bindings.removeAll { $0.target == target || $0.address == message.address }
-                bindings.append(MIDIBinding(address: message.address, target: target))
+                var learned = MIDIBinding(address: message.address, target: target)
+                // The MC7000's knobs and faders read 12 o'clock as "no change".
+                learned.centred = activeProfile?.id == "mc7000" && message.address.kind != .note
+                bindings.append(learned)
                 pendingLearn = nil
                 save(bindings, to: "MIDI/Default.json")
                 notice = "Learned \(message.address.label)"
@@ -1305,22 +1314,24 @@ extension ShowSession {
                     return
                 }
                 let width = param.max - param.min
-                let current = (parameter(param) - param.min) / max(0.001, width)
+                let current = parameter(param)
+                func position(_ normalized: Float) -> Float {
+                    binding.value(at: normalized, min: param.min, max: param.max, default: param.default)
+                }
                 let result: Float
                 switch binding.takeover {
-                case .jump: result = message.normalized
-                case .scale: result = current + message.normalized - (old ?? message.normalized)
+                case .jump: result = position(message.normalized)
+                case .scale: result = current + position(message.normalized) - position(old ?? message.normalized)
                 case .relative:
                     let value = Int(message.value)
                     let delta = value == 64 ? 0 : value < 64 ? value : value - 128
-                    result = current + Float(delta) / 127
+                    result = current + Float(delta) / 127 * width
                 case .pickup:
-                    let previous = old ?? message.normalized
-                    guard abs(message.normalized - current) < 0.025 ||
-                            (previous - current) * (message.normalized - current) <= 0 else { return }
-                    result = message.normalized
+                    let previous = position(old ?? message.normalized), next = position(message.normalized)
+                    guard abs(next - current) < 0.025 * width || (previous - current) * (next - current) <= 0 else { return }
+                    result = next
                 }
-                setParameter(id, value: param.clamped(param.min + width * result))
+                setParameter(id, value: param.clamped(result))
             }
         } else if message.address.kind == .program, Int(message.address.channel) + 1 == settings.programChangeChannel {
             let number = Int(message.address.number)

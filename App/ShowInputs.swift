@@ -171,6 +171,29 @@ struct MIDIBinding: Codable, Equatable, Identifiable, Sendable {
     var address: MIDIAddress
     var target: MIDITarget
     var takeover = Takeover.jump
+    /// The knob's or fader's middle (12 o'clock) is the setting's default; left goes down to its minimum and
+    /// right up to its maximum. On by default for controls learned while a Denon MC7000 is connected.
+    var centred = false
+}
+
+extension MIDIBinding {
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        address = try values.decode(MIDIAddress.self, forKey: .address)
+        target = try values.decode(MIDITarget.self, forKey: .target)
+        takeover = try values.decodeIfPresent(Takeover.self, forKey: .takeover) ?? .jump
+        centred = try values.decodeIfPresent(Bool.self, forKey: .centred) ?? false
+    }
+
+    /// Where a control at `position` (0…1) puts a setting, in the setting's own units.
+    func value(at position: Float, min: Float, max: Float, default neutral: Float) -> Float {
+        guard centred else { return min + (max - min) * position }
+        let dead: Float = 1.5 / 127
+        if abs(position - 0.5) <= dead { return neutral }
+        if position < 0.5 { return neutral - (neutral - min) * (0.5 - dead - position) / (0.5 - dead) }
+        return neutral + (max - neutral) * (position - 0.5 - dead) / (0.5 - dead)
+    }
 }
 
 struct LearnedController: Codable, Equatable, Sendable {

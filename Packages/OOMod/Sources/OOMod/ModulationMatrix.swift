@@ -180,10 +180,11 @@ public final class ModulationMatrix: ModEngine {
             let channel = decks[deck: deck]
             switch control {
             case .fader: return Modulation.unit(channel.fader)
-            case .filter: return Modulation.unit(channel.filter)
-            case .eqLow: return Modulation.unit(channel.eqLow)
-            case .eqMid: return Modulation.unit(channel.eqMid)
-            case .eqHigh: return Modulation.unit(channel.eqHigh)
+            // Centred knobs give nothing at 12 o'clock and rise to 1 at either end.
+            case .filter: return Modulation.unit(abs(channel.filter - 0.5) * 2)
+            case .eqLow: return Modulation.unit(abs(channel.eqLow - 0.5) * 2)
+            case .eqMid: return Modulation.unit(abs(channel.eqMid - 0.5) * 2)
+            case .eqHigh: return Modulation.unit(abs(channel.eqHigh - 0.5) * 2)
             case .play: return channel.isPlaying ? 1 : 0
             case .jogTouch: return channel.isJogTouched ? 1 : 0
             case .jog: return Modulation.unit(abs(channel.jogSpeed(at: now)))

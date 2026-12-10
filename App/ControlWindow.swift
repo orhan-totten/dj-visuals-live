@@ -1436,6 +1436,10 @@ private struct ParamSlider: View {
             Button("Reset to default") { session.setParameter(param.id, value: param.default) }
             if !slots.isEmpty { Button("Stop reacting to the music") { session.setSlots([], for: param.id) } }
             Button("Learn MIDI") { session.beginMIDILearn(for: param.id) }
+            if let binding = session.binding(for: .parameter(param.id)) {
+                Toggle("12 o'clock is the default", isOn: Binding(
+                    get: { binding.centred }, set: { session.setCentred($0, for: .parameter(param.id)) }))
+            }
         }
     }
 }

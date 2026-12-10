@@ -462,6 +462,222 @@
         "deck": 1
       },
       "behavior": "twosComplement"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 2,
+        "number": 28
+      },
+      "target": {
+        "control": "channelFader",
+        "deck": 2
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 2,
+        "number": 23
+      },
+      "target": {
+        "control": "eqHigh",
+        "deck": 2
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 2,
+        "number": 24
+      },
+      "target": {
+        "control": "eqMid",
+        "deck": 2
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 2,
+        "number": 25
+      },
+      "target": {
+        "control": "eqLow",
+        "deck": 2
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 2,
+        "number": 26
+      },
+      "target": {
+        "control": "filter",
+        "deck": 2
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 2,
+        "number": 9
+      },
+      "target": {
+        "control": "pitch",
+        "deck": 2
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "note",
+        "channel": 2,
+        "number": 0
+      },
+      "target": {
+        "control": "play",
+        "deck": 2
+      },
+      "behavior": "toggle"
+    },
+    {
+      "address": {
+        "kind": "note",
+        "channel": 2,
+        "number": 6
+      },
+      "target": {
+        "control": "jogTouch",
+        "deck": 2
+      },
+      "behavior": "momentary"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 3,
+        "number": 28
+      },
+      "target": {
+        "control": "channelFader",
+        "deck": 3
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 3,
+        "number": 23
+      },
+      "target": {
+        "control": "eqHigh",
+        "deck": 3
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 3,
+        "number": 24
+      },
+      "target": {
+        "control": "eqMid",
+        "deck": 3
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 3,
+        "number": 25
+      },
+      "target": {
+        "control": "eqLow",
+        "deck": 3
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 3,
+        "number": 26
+      },
+      "target": {
+        "control": "filter",
+        "deck": 3
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 3,
+        "number": 9
+      },
+      "target": {
+        "control": "pitch",
+        "deck": 3
+      },
+      "behavior": "absolute"
+    },
+    {
+      "address": {
+        "kind": "note",
+        "channel": 3,
+        "number": 0
+      },
+      "target": {
+        "control": "play",
+        "deck": 3
+      },
+      "behavior": "toggle"
+    },
+    {
+      "address": {
+        "kind": "note",
+        "channel": 3,
+        "number": 6
+      },
+      "target": {
+        "control": "jogTouch",
+        "deck": 3
+      },
+      "behavior": "momentary"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 2,
+        "number": 6
+      },
+      "target": {
+        "control": "jog",
+        "deck": 2
+      },
+      "behavior": "twosComplement"
+    },
+    {
+      "address": {
+        "kind": "cc",
+        "channel": 3,
+        "number": 6
+      },
+      "target": {
+        "control": "jog",
+        "deck": 3
+      },
+      "behavior": "twosComplement"
     }
   ]
 }

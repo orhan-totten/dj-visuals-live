@@ -61,7 +61,8 @@ private func tempo(_ beat: Double, at ms: UInt64) -> SignalSnapshot {
     #expect(result[.shape] == .scalar(0.25))
     #expect(result[.density] == .scalar(0.75))
     #expect(result[.edge] == .scalar(1))
-    #expect(result[.speed] == .scalar(0.875))
+    // EQ knobs read their distance from 12 o'clock: 0.875 is 0.375 off centre, so 0.75.
+    #expect(result[.speed] == .scalar(0.75))
     #expect(result[.tilt] == .scalar(0.5))
     #expect(result[.fill] == .scalar(0.625))
     #expect(result[.contrast] == .scalar(0.125))

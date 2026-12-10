@@ -10,6 +10,14 @@ public enum ControllerControl: String, Codable, Sendable {
 
     var isRelative: Bool { self == .jog }
 
+    /// Knobs and faders with a centre detent, where 12 o'clock means "no change".
+    var isCentred: Bool {
+        switch self {
+        case .eqLow, .eqMid, .eqHigh, .filter, .pitch, .crossfader: true
+        default: false
+        }
+    }
+
     var isContinuous: Bool {
         switch self {
         case .play, .pad, .loadTrack, .jogTouch: false
@@ -118,8 +126,17 @@ public struct ControllerBinding: Codable, Equatable, Sendable {
     func normalized(_ value: UInt16) -> Float {
         let lower = Float(min ?? 0)
         let upper = Float(max ?? upperLimit)
-        let value = Swift.min(1, Swift.max(0, (Float(value) - lower) / (upper - lower)))
+        var value = Swift.min(1, Swift.max(0, (Float(value) - lower) / (upper - lower)))
+        if target.control.isCentred { value = Self.centred(value, steps: upper - lower) }
         return inverted == true ? 1 - value : value
+    }
+
+    /// A 0…127 knob has no exact middle: its detent sends 63 or 64. Anything within a step and a half of the
+    /// middle reads exactly 0.5, and the rest of the travel is stretched so the ends still reach 0 and 1.
+    static func centred(_ value: Float, steps: Float) -> Float {
+        let dead = 1.5 / Swift.max(steps, 1)
+        if abs(value - 0.5) <= dead { return 0.5 }
+        return value < 0.5 ? value / (0.5 - dead) * 0.5 : 0.5 + (value - 0.5 - dead) / (0.5 - dead) * 0.5
     }
 }
 

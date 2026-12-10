@@ -45,6 +45,29 @@ private func at(_ seconds: Double) -> SignalTime { SignalTime(nanoseconds: UInt6
     for id in ["ddj-flx4", "ddj-sb3", "ddj-rev1", "ddj-rev5", "ddj-1000srt", "xdj-rx3", "mixtrack-pro-fx", "rane-one", "mc7000"] {
         let profile = try #require(profiles.first { $0.id == id })
         let decks = Set(profile.bindings.filter { $0.target.control == .jog }.compactMap(\.target.deck))
-        #expect(decks == [.a, .b], "\(id)")
+        // The MC7000 is a four-deck controller.
+        #expect(decks == (id == "mc7000" ? Set(DeckID.allCases) : [.a, .b]), "\(id)")
     }
+}
+
+@Test func centreDetentsReadExactlyNeutralAndEndsStillReachTheLimits() throws {
+    let profile = try #require(try ControllerProfile.bundledProfiles().first { $0.id == "mc7000" })
+    var mapper = ControllerMapper(profile: profile)
+    func read(_ bytes: [UInt8]) -> Float? { ControllerMIDIMessage(bytes).flatMap { mapper.consume($0) }?.value }
+    // Low EQ on deck 1 is CC 25: 63 and 64 (the detent) are both exactly the middle.
+    #expect(read([0xB0, 25, 64]) == 0.5)
+    #expect(read([0xB0, 25, 63]) == 0.5)
+    #expect(read([0xB0, 25, 0]) == 0)
+    #expect(read([0xB0, 25, 127]) == 1)
+    #expect((read([0xB0, 25, 66]) ?? 0) > 0.5)
+    // Pitch centre is no change at all.
+    var model = DeckStateModel()
+    _ = model.consume(ControllerInput(.init(.pitch, deck: .a), value: try #require(read([0xB0, 9, 64]))))
+    #expect(model.state.a.pitch == 0)
+    // Channel faders are not centred: halfway stays halfway.
+    let fader = try #require(read([0xB0, 28, 64]))
+    #expect(abs(fader - 64.0 / 127) < 0.0001)
+    // Decks 3 and 4 are mapped on MIDI channels 3 and 4.
+    let decks = Set(profile.bindings.filter { $0.target.control == .channelFader }.compactMap(\.target.deck))
+    #expect(decks == Set(DeckID.allCases))
 }
