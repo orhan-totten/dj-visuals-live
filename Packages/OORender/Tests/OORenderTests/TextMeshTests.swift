@@ -141,3 +141,19 @@ func capsCoverExactlyTheLetterShapesIncludingHoles(font: String) {
     } }
     #expect(covered > 200)
 }
+
+@Test func thinnedDustStillCoversTheWholeWord() throws {
+    let text = try #require(TextMesh.make(line: "WWWWWWWW", fontName: "Helvetica-Bold"))
+    let geometry = try ObjectGeometry(positions: text.positions, indices: text.indices, normals: text.normals,
+                                      dustSamples: 20_000)
+    #expect(geometry.dust.count == 20_000)
+    // The first 5% of points (what a low density draws) reach both ends and every letter.
+    let few = geometry.dust.prefix(1_000).map(\.position.x)
+    let all = geometry.dust.map(\.position.x)
+    let low = all.min()!, high = all.max()!
+    #expect(few.min()! < low + (high - low) * 0.05)
+    #expect(few.max()! > high - (high - low) * 0.05)
+    var buckets = [Int](repeating: 0, count: 8)
+    for x in few { buckets[min(7, Int((x - low) / (high - low) * 8))] += 1 }
+    #expect(buckets.allSatisfy { $0 > 60 })
+}

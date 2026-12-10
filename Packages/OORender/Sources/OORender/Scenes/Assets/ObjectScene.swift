@@ -69,6 +69,9 @@ public final class ObjectScene: VisualScene {
         }
     }
 
+    /// Share of the mesh's dust points the Dust look draws (0.02…1); lower is sparser.
+    public var dustFraction: Float = 1
+
     /// Drawn behind the model, in order. Set before each `encode`.
     public var layersBehind: [Layer] = []
 
@@ -185,7 +188,8 @@ public final class ObjectScene: VisualScene {
             if let pipeline = points[target.pixelFormat] {
                 encoder.setRenderPipelineState(pipeline)
                 encoder.setVertexBuffer(mesh.dust, offset: 0, index: 1)
-                encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: mesh.dustCount)
+                let count = Int((Float(mesh.dustCount) * min(1, max(0.02, dustFraction))).rounded())
+                encoder.drawPrimitives(type: .point, vertexStart: 0, vertexCount: max(1, count))
             }
         case 5:
             if let pipeline = voxels[target.pixelFormat] {

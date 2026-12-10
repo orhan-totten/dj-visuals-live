@@ -17,9 +17,11 @@ public final class ObjectMesh: @unchecked Sendable {
     let voxels: any MTLBuffer
     let voxelCount: Int
 
+    /// `dustSamples` is how many points the Dust look can draw; 3D text uses more so words stay readable.
     public init(device: any MTLDevice, positions: [SIMD3<Float>], indices: [UInt32],
-                normals: [SIMD3<Float>]? = nil) throws {
-        let geometry = try ObjectGeometry(positions: positions, indices: indices, normals: normals)
+                normals: [SIMD3<Float>]? = nil, dustSamples: Int = 7_500) throws {
+        let geometry = try ObjectGeometry(positions: positions, indices: indices, normals: normals,
+                                          dustSamples: dustSamples)
         vertices = try Self.upload(geometry.vertices, device: device)
         dust = try Self.upload(geometry.dust, device: device)
         voxels = try Self.upload(geometry.voxels, device: device)
@@ -88,7 +90,10 @@ struct ObjectGeometry {
     let dust: [Vertex]
     let voxels: [SIMD4<Float>]
 
-    init(positions: [SIMD3<Float>], indices: [UInt32], normals: [SIMD3<Float>]? = nil) throws {
+    static let defaultDustSamples = 7_500
+
+    init(positions: [SIMD3<Float>], indices: [UInt32], normals: [SIMD3<Float>]? = nil,
+         dustSamples: Int = defaultDustSamples) throws {
         guard !indices.isEmpty, indices.count.isMultiple(of: 3),
               indices.allSatisfy({ $0 < positions.count }),
               normals == nil || normals?.count == positions.count,
@@ -136,7 +141,7 @@ struct ObjectGeometry {
         guard !triangles.isEmpty else { throw AssetSceneError.invalidMesh }
         self.vertices = vertices
 
-        let sampleCount = 7_500
+        let sampleCount = min(250_000, max(500, dustSamples))
         var accumulated: Float = 0
         var dust: [Vertex] = []
         var occupied = Set<SIMD3<Int32>>()
@@ -160,6 +165,13 @@ struct ObjectGeometry {
                     voxels.append(SIMD4((SIMD3<Float>(grid) + 0.5) * 0.1, 0))
                 }
             }
+        }
+        // Shuffle (deterministically) so any leading share of the points covers the whole model evenly:
+        // the Dust look thins out by drawing fewer of them.
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        for i in stride(from: dust.count - 1, to: 0, by: -1) {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            dust.swapAt(i, Int((state >> 33) % UInt64(i + 1)))
         }
         self.dust = dust
         self.voxels = voxels

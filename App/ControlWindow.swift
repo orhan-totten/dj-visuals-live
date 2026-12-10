@@ -886,6 +886,12 @@ private struct TextLayerEditor: View {
                 choice("3D look", TextKeys.look3D, ObjectScene.descriptor.modes.map { ($0, $0.capitalized) },
                        ObjectScene.descriptor.modes[0])
                     .help("Shatter, Dust and Voxel break the letters apart with the kick")
+                if TextKeys.choice(overlay, TextKeys.look3D) == "dust" {
+                    slider("Dust density", TextKeys.dustDensity, TextKeys.defaultDustDensity, 0.02...1)
+                        .help("More points make the letters solid and easy to read; fewer make a light haze")
+                    slider("Dust spread", TextKeys.dustSpread, TextKeys.defaultDustSpread, 0...1)
+                        .help("How far the points drift from the letters. Low keeps the words sharp")
+                }
                 choice("Turn", TextKeys.turn, TextKeys.Turn.allCases.map { ($0.rawValue, $0.label) },
                        TextKeys.Turn.sway.rawValue)
                 slider("Thickness", TextKeys.thickness, TextKeys.defaultThickness, 0.05...1)

@@ -33,6 +33,13 @@ enum TextKeys {
     /// "front" or "behind" logos, 3D model emblems and the Object scene's model.
     static let stack: ParamID = "stack"
     static let defaultThickness: Float = 0.35
+    /// Dust look only: how many points draw the letters, and how far they drift from them.
+    static let dustDensity: ParamID = "dustDensity"
+    static let dustSpread: ParamID = "dustSpread"
+    static let defaultDustDensity: Float = 0.5
+    static let defaultDustSpread: Float = 0.35
+    /// Points a 3D text line can draw in the Dust look at full density.
+    static let dustSamples = 60_000
 
     static let defaultSize: Float = 0.16
     static let defaultReact: Float = 0.6
@@ -402,8 +409,13 @@ final class TextLayers {
                            zoom: ObjectScene.fit(halfExtents: solid.halfExtents, aspect: aspect, margin: margin),
                            kick: react * 0.6)
         let mode = TextKeys.choice(overlay, TextKeys.look3D) ?? ObjectScene.descriptor.modes[0]
+        // In Dust, "Look Amount" is how far the points drift; the density slider picks how many draw.
+        let dust = mode == "dust"
+        let spread = dust ? min(1, max(0, overlay.params[TextKeys.dustSpread]?.scalar ?? TextKeys.defaultDustSpread)) : 0.7
+        let density = min(1, max(0.02, overlay.params[TextKeys.dustDensity]?.scalar ?? TextKeys.defaultDustDensity))
+        scene.dustFraction = density
         scene.update(context: FrameContext(signals: signals,
-                                           params: [AssetSceneInput.mode: .choice(mode), .density: .scalar(0.7),
+                                           params: [AssetSceneInput.mode: .choice(mode), .density: .scalar(spread),
                                                     .contrast: .scalar(0.8)],
                                            time: now, beat: beat, palette: RenderPalette.resolved(look.palette)))
         scene.encode(into: buffer, target: target.texture)
@@ -456,7 +468,7 @@ final class TextLayers {
             let built: Solid? = TextMesh.make(line: key.line, fontName: key.font, thickness: key.thickness)
                 .flatMap { text in
                     (try? ObjectMesh(device: device.device, positions: text.positions, indices: text.indices,
-                                     normals: text.normals)).map { Solid(mesh: $0, halfExtents: text.normalizedHalfExtents) }
+                                     normals: text.normals, dustSamples: TextKeys.dustSamples)).map { Solid(mesh: $0, halfExtents: text.normalizedHalfExtents) }
                 }
             inbox.withLock { inbox in
                 inbox.pendingSolids.remove(key)
