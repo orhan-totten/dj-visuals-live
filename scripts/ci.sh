@@ -27,6 +27,12 @@ if grep -rn --include='*.swift' '\.path()' App Packages/*/Sources; then
     exit 1
 fi
 
+# Every slider resets to default and sticks to neutral: use ResettableSlider (or ParamSlider), never a bare Slider.
+if grep -rn --include='*.swift' -E '(^|[^A-Za-z])Slider\(' App | grep -v 'App/ResettableSlider.swift' | grep -v 'resettable-ok'; then
+    echo "Use ResettableSlider instead of a bare Slider so it can reset to default and snaps to neutral." >&2
+    exit 1
+fi
+
 xcodegen generate
 if [[ ${ONONE_CI_HEADLESS:-0} == 1 ]]; then
     xcodebuild "${xcode_args[@]}" build build-for-testing

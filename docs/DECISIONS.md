@@ -169,3 +169,8 @@ Plugging in headphones (or AirPods connecting) moves macOS's sound to a new outp
 - Saved in `Palettes.json`. Make one from hex codes (paste a line of brand guidelines: every hex code is picked up), colour pickers, the current look, or an imported image's colours.
 - Scenes expect five colours, darkest first (background) to lightest (highlights). Fewer colours are blended to fill the slots, each brand colour landing exactly; more are thinned evenly, keeping the darkest and lightest. Sorting dark to light is on by default and can be turned off.
 - "Shuffle and Auto use only my palettes" keeps a branded night on brand. Logic in `OOAssets/PaletteMaker.swift`, tested there.
+
+## Every slider resets and sticks to neutral (2026-12-10)
+- Asked for by the user: all sliders, now and in future, behave like the FX ones. `App/ResettableSlider.swift` shows a reset arrow once the value moves off its default, resets on double-clicking the name or right-click → Reset, and snaps within 4% of the range to the default, either end and any extra stops (modulation Amount also stops at 0).
+- Defaults: emblem size ⅓, opacity 1, spin and tilt as before; sensitivity 100%; AV offset 0 ms; take morph 1.5 s; modulation amount 100%, attack and release 0 ms; the auto-pilot timer one minute (on its log scale); text sliders their layer defaults.
+- `scripts/ci.sh` fails on a bare `Slider(` in App/, so new sliders can't skip this. AGENTS.md says so too.

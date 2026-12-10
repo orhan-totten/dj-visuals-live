@@ -754,27 +754,22 @@ private struct MediaInLook: View {
                 })) {
                 ForEach(Self.positions.indices, id: \.self) { Text(Self.positions[$0].0).tag($0) }
             }
-            LabeledContent("Size") {
-                Slider(value: Binding(get: { overlay.params["size"]?.scalar ?? 1.0 / 3.0 },
-                                      set: { session.setOverlay(index, "size", to: $0) }), in: 0.05...1)
-            }
-            LabeledContent("Opacity") {
-                Slider(value: Binding(get: { overlay.params["opacity"]?.scalar ?? 1 },
-                                      set: { session.setOverlay(index, "opacity", to: $0) }), in: 0...1)
-            }
+            emblemSlider("Size", "size", 1.0 / 3.0, 0.05...1, overlay: overlay, index: index)
+            emblemSlider("Opacity", "opacity", 1, 0...1, overlay: overlay, index: index)
             if isModel {
-                LabeledContent("Spin") {
-                    Slider(value: Binding(get: { overlay.params[ModelEmblems.spin]?.scalar ?? ModelEmblems.defaultSpin },
-                                          set: { session.setOverlay(index, ModelEmblems.spin, to: $0) }), in: 0...4)
-                }
-                LabeledContent("Tilt") {
-                    Slider(value: Binding(get: { overlay.params[ModelEmblems.tilt]?.scalar ?? 0.42 },
-                                          set: { session.setOverlay(index, ModelEmblems.tilt, to: $0) }), in: 0...1)
-                }
+                emblemSlider("Spin", ModelEmblems.spin, ModelEmblems.defaultSpin, 0...4, overlay: overlay, index: index)
+                emblemSlider("Tilt", ModelEmblems.tilt, 0.42, 0...1, overlay: overlay, index: index)
             }
         }
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 6).fill(.gray.opacity(0.12)))
+    }
+
+    private func emblemSlider(_ title: String, _ key: ParamID, _ fallback: Float, _ range: ClosedRange<Float>,
+                              overlay: Look.Overlay, index: Int) -> some View {
+        ResettableSlider(title, value: Binding(get: { overlay.params[key]?.scalar ?? fallback },
+                                               set: { session.setOverlay(index, key, to: $0) }),
+                         in: range, default: fallback, compact: true)
     }
 
     @ViewBuilder private func thumb(_ id: AssetID?) -> some View {
@@ -950,10 +945,9 @@ private struct TextLayerEditor: View {
     }
 
     private func slider(_ title: String, _ key: ParamID, _ fallback: Float, _ range: ClosedRange<Float>) -> some View {
-        LabeledContent(title) {
-            Slider(value: Binding(get: { overlay.params[key]?.scalar ?? fallback },
-                                  set: { session.setOverlay(index, key, to: $0) }), in: range)
-        }
+        ResettableSlider(title, value: Binding(get: { overlay.params[key]?.scalar ?? fallback },
+                                               set: { session.setOverlay(index, key, to: $0) }),
+                         in: range, default: fallback, compact: true)
     }
 }
 
@@ -1041,17 +1035,10 @@ private struct InputPanel: View {
             ForEach(session.availableAudio, id: \.id) { Text($0.name).tag($0.id) }
         }
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text("Sensitivity")
-                Spacer()
-                Text("\(Int((min(2, session.settings.gain) * 100).rounded()))%").monospacedDigit().foregroundStyle(.secondary)
-            }
-            Slider(value: Binding(get: { min(2, max(0, session.settings.gain)) }, set: { value in
-                // Sticks to 100% (the normal adaptive range) and to either end.
-                let snapped = [Float(1), 0, 2].first { abs($0 - value) < 0.08 } ?? value
-                session.settings.gain = snapped
+            ResettableSlider("Sensitivity", value: Binding(get: { min(2, max(0, session.settings.gain)) }, set: { value in
+                session.settings.gain = value
                 session.configureAudio()
-            }), in: 0...2)
+            }), in: 0...2, default: 1, label: "\(Int((min(2, session.settings.gain) * 100).rounded()))%")
             HStack {
                 Text("No reaction")
                 Spacer()
@@ -1077,12 +1064,10 @@ private struct InputPanel: View {
         })) {
             ForEach([8, 16, 32], id: \.self) { Text("\($0) bars").tag($0) }
         }
-        LabeledContent("AV offset \(Int(session.settings.avOffset)) ms") {
-            Slider(value: Binding(get: { session.settings.avOffset }, set: {
-                session.settings.avOffset = $0.rounded()
-                session.configureAudio()
-            }), in: -100...200)
-        }
+        ResettableSlider("AV offset", value: Binding(get: { session.settings.avOffset }, set: {
+            session.settings.avOffset = $0.rounded()
+            session.configureAudio()
+        }), in: -100...200, default: 0, label: "\(Int(session.settings.avOffset)) ms")
         Divider()
         Text("Levels").font(.headline)
         BandMeters(audio: session.scope.audio?.value ?? AudioFeatures())
@@ -1166,9 +1151,8 @@ private struct OutputPanel: View {
             Text("Fast full-screen flashes can trigger seizures in people with photosensitive epilepsy. "
                  + "Standard allows up to 3 flashes a second; Strict is safer for public venues.")
         }
-        LabeledContent("Take morph \(String(format: "%.1f", session.settings.morphSeconds)) s") {
-            Slider(value: $session.settings.morphSeconds, in: 0...8)
-        }
+        ResettableSlider("Take morph", value: $session.settings.morphSeconds, in: 0...8, default: ShowSettings().morphSeconds,
+                         label: String(format: "%.1f s", session.settings.morphSeconds))
         Divider()
         RemotePanel(session: session)
         Divider()
@@ -1429,7 +1413,7 @@ private struct ParamSlider: View {
                 .help("Make this react to the music")
                 .popover(isPresented: $editingMod) { ModEditor(session: session, param: param).frame(width: 340) }
             }
-            Slider(value: Binding(get: { session.parameter(param) },
+            Slider(value: Binding(get: { session.parameter(param) }, // resettable-ok: ParamSlider resets and snaps
                                   set: { session.setParameter(param.id, value: Self.snapped($0, for: param)) }),
                    in: param.min...max(param.min + 0.0001, param.max))
                 .controlSize(compact ? .small : .regular)
@@ -1480,11 +1464,8 @@ extension ParamSlider {
     /// Within 4% of the range, the value sticks to the default (zero for effects) or to either end,
     /// so "off" is easy to hit with a mouse or trackpad.
     static func snapped(_ value: Float, for param: Param) -> Float {
-        let range = param.max - param.min
-        guard range > 0 else { return value }
-        let zone = range * 0.04
-        for target in [param.default, param.min, param.max] where abs(value - target) < zone { return target }
-        return value
+        guard param.max > param.min else { return value }
+        return ResettableSlider.snapped(value, in: param.min...param.max, to: [param.default])
     }
 }
 
@@ -1551,9 +1532,12 @@ private struct SlotRow: View {
                 .pickerStyle(.segmented).labelsHidden().frame(width: 110)
                 Button(role: .destructive, action: remove) { Image(systemName: "xmark.circle") }.buttonStyle(.plain)
             }
-            LabeledContent("Amount \(Int(slot.amount * 100))%") { Slider(value: $slot.amount, in: -1...1) }
-            LabeledContent("Attack \(Int(slot.attackMS)) ms") { Slider(value: $slot.attackMS, in: 0...1000) }
-            LabeledContent("Release \(Int(slot.releaseMS)) ms") { Slider(value: $slot.releaseMS, in: 0...4000) }
+            ResettableSlider("Amount", value: $slot.amount, in: -1...1, default: 1, label: "\(Int(slot.amount * 100))%",
+                             stops: [0], compact: true)
+            ResettableSlider("Attack", value: $slot.attackMS, in: 0...1000, default: 0, label: "\(Int(slot.attackMS)) ms",
+                             compact: true)
+            ResettableSlider("Release", value: $slot.releaseMS, in: 0...4000, default: 0,
+                             label: "\(Int(slot.releaseMS)) ms", compact: true)
             HStack {
                 Picker("Curve", selection: $slot.curve) {
                     Text("Linear").tag(ParamCurve.linear)
@@ -1699,13 +1683,12 @@ private struct AutoPanel: View {
             Text("On drop").tag(ModeChoice.drop)
         }
         if case .timer(let seconds) = settings.mode {
-            LabeledContent("Every \(Self.duration(seconds))") {
-                Slider(value: Binding(get: { log(seconds) }, set: { value in
-                    let next = exp(value).rounded()
-                    timerSeconds = next
-                    session.setAutoPilot { $0.mode = .timer(next) }
-                }), in: log(5)...log(1_800))
-            }
+            // Log scale, so seconds and half-hours both get room; resets to a minute.
+            ResettableSlider("Every", value: Binding(get: { log(seconds) }, set: { value in
+                let next = exp(value).rounded()
+                timerSeconds = next
+                session.setAutoPilot { $0.mode = .timer(next) }
+            }), in: log(5)...log(1_800), default: log(60), label: Self.duration(seconds))
         }
         Picker("From", selection: Binding(get: { poolChoice(settings.pool) }, set: { setPool($0) })) {
             Text("Shuffle scenes").tag(PoolChoice.shuffle)
